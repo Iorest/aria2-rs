@@ -13,13 +13,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{RawQuery, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, EXPIRES};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
-use axum::Router;
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use serde_json::{Value, json};
@@ -120,6 +120,10 @@ struct Download {
     error_code: String,
     error_message: String,
     cancel: Arc<AtomicBool>,
+    // Per-task stop flag and generation: pause stops the current task, unpause
+    // starts a new resuming task; remove alone deletes files.
+    active_stop: Option<Arc<AtomicBool>>,
+    generation: u64,
 }
 
 fn option<'a>(args: &'a [OsString], name: &str) -> Option<&'a str> {
@@ -299,7 +303,8 @@ async fn json_get(State(state): State<AppState>, RawQuery(query): RawQuery) -> R
             "jsoncallback" => callback = Some(percent_decode(value)),
             "params" => {
                 let decoded = percent_decode(value);
-                params = decode_base64(&decoded).and_then(|bytes| serde_json::from_slice(&bytes).ok());
+                params =
+                    decode_base64(&decoded).and_then(|bytes| serde_json::from_slice(&bytes).ok());
             }
             _ => {}
         }
@@ -316,7 +321,12 @@ async fn json_get(State(state): State<AppState>, RawQuery(query): RawQuery) -> R
             }
             return json_reply(StatusCode::OK, Value::Array(replies), callback.as_deref());
         }
-        return transport_error(Value::Null, -32600, "Invalid Request.", StatusCode::BAD_REQUEST);
+        return transport_error(
+            Value::Null,
+            -32600,
+            "Invalid Request.",
+            StatusCode::BAD_REQUEST,
+        );
     }
     let mut request = serde_json::Map::new();
     if let Some(method) = method {
@@ -412,7 +422,10 @@ async fn evaluate(state: &AppState, request: &Value) -> (StatusCode, Value) {
         _ => state.secret.is_none(),
     };
     if !authorized {
-        return (StatusCode::BAD_REQUEST, error_envelope(id, 1, "Unauthorized"));
+        return (
+            StatusCode::BAD_REQUEST,
+            error_envelope(id, 1, "Unauthorized"),
+        );
     }
     match execute(state, method, params).await {
         Ok(result) => (StatusCode::OK, json_envelope(id, result, false)),
@@ -438,7 +451,10 @@ fn new_gid(state: &Mutex<RpcState>) -> String {
     hasher.update(state.serial.to_be_bytes());
     hasher.update(std::process::id().to_be_bytes());
     let digest = hasher.finalize();
-    digest[..8].iter().map(|byte| format!("{byte:02x}")).collect()
+    digest[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// Output path aria2 would use for a URI in `dir` (EQUIVALENCE E9).
@@ -454,12 +470,25 @@ fn output_path(uri: &str, dir: &str) -> String {
 /// src/message.h:147/173; CLI fallback semantics never reach this map.
 fn aria2_error(kind: &str) -> (String, String) {
     let (code, message) = match kind {
-        "connect" => ("1", "Failed to establish connection, cause: Connection refused"),
-        "http-404" => ("3", "Resource not found"),
-        "eof" => ("1", "Connection closed."),
-        other => ("1", other),
+        "connect" => (
+            "1",
+            "Failed to establish connection, cause: Connection refused".to_owned(),
+        ),
+        "http-401" => ("24", "Authorization failed.".to_owned()),
+        "http-404" => ("3", "Resource not found".to_owned()),
+        "eof" => ("8", "No URI available.".to_owned()),
+        other if other.starts_with("http-") => (
+            "22",
+            format!(
+                "The response status is not successful. status={}",
+                &other["http-".len()..]
+            ),
+        ),
+        // aria2@1.37.0 src/error_code.h:1 UNKNOWN_ERROR. Internal kind names
+        // are never wire values (E15).
+        _ => ("1", "Unknown error.".to_owned()),
     };
-    (code.to_owned(), message.to_owned())
+    (code.to_owned(), message)
 }
 
 fn aria2_error_message(kind: &str) -> String {
@@ -469,6 +498,11 @@ fn aria2_error_message(kind: &str) -> String {
 /// aria2's stopped result set: complete, error and removed (not paused).
 fn is_terminal(status: &str) -> bool {
     matches!(status, "complete" | "error" | "removed")
+}
+
+/// aria2's waiting set includes paused downloads (RpcMethodImpl.cc).
+fn is_waiting(status: &str) -> bool {
+    matches!(status, "waiting" | "paused")
 }
 
 fn status_of(download: &Download) -> Value {
@@ -492,7 +526,7 @@ fn status_of(download: &Download) -> Value {
         fields.push(("errorCode", download.error_code.clone()));
         fields.push(("errorMessage", download.error_message.clone()));
     }
-    if download.status == "complete" && !download.bitfield.is_empty() {
+    if matches!(download.status.as_str(), "complete" | "error") && !download.bitfield.is_empty() {
         fields.push(("bitfield", download.bitfield.clone()));
     }
     for (key, value) in fields {
@@ -500,7 +534,9 @@ fn status_of(download: &Download) -> Value {
     }
     let mut file = serde_json::Map::new();
     let uri = download.uri.clone();
-    let path = if download.status == "complete" {
+    let path = if download.status == "complete"
+        || (download.status == "error" && !download.path.is_empty())
+    {
         download.path.clone()
     } else {
         String::new()
@@ -516,7 +552,10 @@ fn status_of(download: &Download) -> Value {
     );
     file.insert("path".to_owned(), Value::String(path));
     file.insert("selected".to_owned(), Value::String("true".to_owned()));
-    let uris = if matches!(download.status.as_str(), "active" | "waiting") {
+    let uris = if matches!(
+        download.status.as_str(),
+        "active" | "waiting" | "paused" | "error"
+    ) {
         json!([{ "status": "used", "uri": uri }])
     } else {
         json!([
@@ -528,7 +567,6 @@ fn status_of(download: &Download) -> Value {
     status.insert("files".to_owned(), Value::Array(vec![Value::Object(file)]));
     Value::Object(status)
 }
-
 
 /// aria2 percent-encodes non-ASCII bytes when a URI enters the download
 /// queue; the wire request and tellStatus both carry the encoded form.
@@ -544,6 +582,102 @@ fn normalize_uri(uri: &str) -> String {
     out
 }
 
+/// Starts one fetch task for a download. The stop flag belongs to this task
+/// alone: pause stops it without touching the partial file, while a new
+/// generation is the only task allowed to publish a result.
+fn spawn_fetch(
+    state: &AppState,
+    gid: String,
+    uris: Vec<String>,
+    dir: String,
+    ca: Option<String>,
+    resume: bool,
+    generation: u64,
+) {
+    let stop = Arc::new(AtomicBool::new(false));
+    let task_stop = Arc::clone(&stop);
+    {
+        let mut inner = state.inner.lock().expect("RPC state poisoned");
+        if let Some(download) = inner.downloads.iter_mut().find(|d| d.gid == gid) {
+            download.active_stop = Some(stop);
+        }
+    }
+    let inner = Arc::clone(&state.inner);
+    tokio::spawn(async move {
+        let fetch_stop = Arc::clone(&task_stop);
+        let result = tokio::task::spawn_blocking(move || {
+            let mut last_failure = None;
+            for uri in &uris {
+                if fetch_stop.load(Ordering::SeqCst) {
+                    return None;
+                }
+                match engine::rpc_fetch(
+                    uri,
+                    &dir,
+                    ca.as_deref(),
+                    engine::FetchOptions {
+                        resume,
+                        stop: Some(Arc::clone(&fetch_stop)),
+                        ..Default::default()
+                    },
+                ) {
+                    Some(Ok(fetched)) => return Some(Ok(fetched)),
+                    Some(Err(failure)) => last_failure = Some(failure),
+                    None => {}
+                }
+            }
+            last_failure.map(Err)
+        })
+        .await
+        .ok()
+        .flatten();
+        if task_stop.load(Ordering::SeqCst) {
+            return;
+        }
+        let mut state = inner.lock().expect("RPC state poisoned");
+        let Some(download) = state.downloads.iter_mut().find(|d| d.gid == gid) else {
+            return;
+        };
+        if download.generation != generation
+            || !download
+                .active_stop
+                .as_ref()
+                .is_some_and(|active| Arc::ptr_eq(active, &task_stop))
+        {
+            return;
+        }
+        download.active_stop = None;
+        match result {
+            Some(Ok(fetched)) => {
+                download.status = "complete".to_owned();
+                download.path = fetched.path;
+                download.total_length = fetched.total_length;
+                download.completed_length = fetched.total_length;
+                download.piece_length = fetched.piece_length;
+                download.num_pieces = fetched.num_pieces;
+                download.bitfield = fetched.bitfield;
+            }
+            Some(Err(failure)) => {
+                let (code, message) = aria2_error(&failure.kind);
+                download.status = "error".to_owned();
+                download.error_code = code;
+                download.error_message = message;
+                download.path = failure.path;
+                download.total_length = failure.total_length;
+                download.completed_length = failure.completed_length;
+                download.piece_length = failure.piece_length;
+                download.num_pieces = failure.num_pieces;
+                download.bitfield = failure.bitfield;
+            }
+            None => {
+                download.status = "error".to_owned();
+                download.error_code = "1".to_owned();
+                download.error_message = "URI is not provided.".to_owned();
+                download.path = String::new();
+            }
+        }
+    });
+}
 async fn execute(state: &AppState, method: &str, params: Vec<Value>) -> Result<Value, String> {
     match method {
         "system.listMethods" => Ok(json!(METHODS)),
@@ -565,12 +699,18 @@ async fn execute(state: &AppState, method: &str, params: Vec<Value>) -> Result<V
                 .filter(|download| is_terminal(&download.status))
                 .count()
                 .to_string();
+            let waiting = inner
+                .downloads
+                .iter()
+                .filter(|download| is_waiting(&download.status))
+                .count()
+                .to_string();
             Ok(json!({
                 "downloadSpeed": "0",
                 "numActive": count("active"),
-                "numStopped": stopped,
-                "numStoppedTotal": inner.downloads.len().to_string(),
-                "numWaiting": count("waiting"),
+                "numStopped": stopped.clone(),
+                "numStoppedTotal": stopped,
+                "numWaiting": waiting,
                 "uploadSpeed": "0"
             }))
         }
@@ -596,14 +736,13 @@ async fn execute(state: &AppState, method: &str, params: Vec<Value>) -> Result<V
                 .unwrap_or(&state.dir)
                 .to_owned();
             let gid = new_gid(&state.inner);
-            let cancel = Arc::new(AtomicBool::new(false));
             let output = output_path(first, &dir);
             let pending = Download {
                 gid: gid.clone(),
                 status: "active".to_owned(),
                 uri: first.clone(),
                 dir: dir.clone(),
-                path: output.clone(),
+                path: output,
                 total_length: 0,
                 completed_length: 0,
                 piece_length: 1 << 20,
@@ -611,7 +750,9 @@ async fn execute(state: &AppState, method: &str, params: Vec<Value>) -> Result<V
                 bitfield: String::new(),
                 error_code: "0".to_owned(),
                 error_message: String::new(),
-                cancel: Arc::clone(&cancel),
+                cancel: Arc::new(AtomicBool::new(false)),
+                active_stop: None,
+                generation: 0,
             };
             state
                 .inner
@@ -621,65 +762,8 @@ async fn execute(state: &AppState, method: &str, params: Vec<Value>) -> Result<V
                 .push(pending);
             // addUri returns immediately: clients must be able to observe the
             // active state while the download runs (E14/E15).
-            let inner = Arc::clone(&state.inner);
             let ca = state.ca.clone();
-            let download_gid = gid.clone();
-            let output_for_task = output.clone();
-            tokio::spawn(async move {
-                let result = tokio::task::spawn_blocking(move || {
-                    let mut last_failure = None;
-                    for uri in &uris {
-                        match engine::rpc_fetch(uri, &dir, ca.as_deref()) {
-                            Some(Ok(fetched)) => return Some(Ok(fetched)),
-                            Some(Err(kind)) => last_failure = Some(kind),
-                            None => {}
-                        }
-                    }
-                    last_failure.map(Err)
-                })
-                .await
-                .ok()
-                .flatten();
-                if cancel.load(Ordering::SeqCst) {
-                    // remove/pause happened while the blocking download ran:
-                    // do not let a partial or finished file land on disk.
-                    let _ = std::fs::remove_file(&output_for_task);
-                    let _ = std::fs::remove_file(format!("{output_for_task}.aria2"));
-                    return;
-                }
-                let mut state = inner.lock().expect("RPC state poisoned");
-                let Some(download) = state
-                    .downloads
-                    .iter_mut()
-                    .find(|download| download.gid == download_gid)
-                else {
-                    return;
-                };
-                match result {
-                    Some(Ok(fetched)) => {
-                        download.status = "complete".to_owned();
-                        download.path = fetched.path;
-                        download.total_length = fetched.total_length;
-                        download.completed_length = fetched.total_length;
-                        download.piece_length = fetched.piece_length;
-                        download.num_pieces = fetched.num_pieces;
-                        download.bitfield = fetched.bitfield;
-                    }
-                    Some(Err(kind)) => {
-                    let (code, message) = aria2_error(&kind);
-                    download.status = "error".to_owned();
-                    download.error_code = code;
-                    download.error_message = message;
-                    download.path = String::new();
-                    }
-                    None => {
-                        download.status = "error".to_owned();
-                        download.error_code = "1".to_owned();
-                        download.error_message = "URI is not provided.".to_owned();
-                        download.path = String::new();
-                    }
-                }
-            });
+            spawn_fetch(state, gid.clone(), uris, dir, ca, false, 0);
             Ok(Value::String(gid))
         }
         "aria2.tellStatus" => {
@@ -693,19 +777,15 @@ async fn execute(state: &AppState, method: &str, params: Vec<Value>) -> Result<V
             }
         }
         "aria2.tellActive" | "aria2.tellWaiting" | "aria2.tellStopped" => {
-            let wanted = match method {
-                "aria2.tellActive" => Some("active"),
-                "aria2.tellWaiting" => Some("waiting"),
-                _ => None,
-            };
             let inner = state.inner.lock().expect("RPC state poisoned");
             Ok(Value::Array(
                 inner
                     .downloads
                     .iter()
-                    .filter(|download| match wanted {
-                        Some(status) => download.status == status,
-                        None => is_terminal(&download.status),
+                    .filter(|download| match method {
+                        "aria2.tellActive" => download.status == "active",
+                        "aria2.tellWaiting" => is_waiting(&download.status),
+                        _ => is_terminal(&download.status),
                     })
                     .map(status_of)
                     .collect(),
@@ -761,59 +841,137 @@ async fn execute(state: &AppState, method: &str, params: Vec<Value>) -> Result<V
             }
             Ok(Value::Array(replies))
         }
-        "aria2.remove" | "aria2.forceRemove" | "aria2.pause" | "aria2.forcePause"
-        | "aria2.unpause" | "aria2.removeDownloadResult" => {
+        "aria2.remove"
+        | "aria2.forceRemove"
+        | "aria2.pause"
+        | "aria2.forcePause"
+        | "aria2.unpause"
+        | "aria2.removeDownloadResult" => {
             let Some(gid) = params.first().and_then(Value::as_str) else {
                 return Err("GID is not provided.".to_owned());
             };
-            let mut inner = state.inner.lock().expect("RPC state poisoned");
-            let Some(position) = inner
-                .downloads
-                .iter()
-                .position(|download| download.gid == gid)
-            else {
-                return Err(format!("GID {gid} is not found"));
-            };
-            match method {
-                "aria2.remove" | "aria2.forceRemove" => {
-                    let download = &mut inner.downloads[position];
-                    download.cancel.store(true, Ordering::SeqCst);
-                    download.status = "removed".to_owned();
-                    download.error_code = "31".to_owned(); // src/error_code.h:77
-                    download.error_message = String::new();
+            let mut restart = None;
+            {
+                let mut inner = state.inner.lock().expect("RPC state poisoned");
+                let Some(position) = inner
+                    .downloads
+                    .iter()
+                    .position(|download| download.gid == gid)
+                else {
+                    return Err(format!("GID {gid} is not found"));
+                };
+                match method {
+                    "aria2.remove" | "aria2.forceRemove" => {
+                        let download = &mut inner.downloads[position];
+                        download.cancel.store(true, Ordering::SeqCst);
+                        if let Some(stop) = download.active_stop.take() {
+                            stop.store(true, Ordering::SeqCst);
+                        }
+                        download.generation += 1;
+                        download.status = "removed".to_owned();
+                        download.error_code = "31".to_owned(); // src/error_code.h:77
+                        download.error_message = String::new();
+                    }
+                    "aria2.removeDownloadResult" => {
+                        let download = &mut inner.downloads[position];
+                        download.cancel.store(true, Ordering::SeqCst);
+                        if let Some(stop) = download.active_stop.take() {
+                            stop.store(true, Ordering::SeqCst);
+                        }
+                        inner.downloads.remove(position);
+                    }
+                    "aria2.unpause" => {
+                        let download = &mut inner.downloads[position];
+                        download.generation += 1;
+                        download.status = "waiting".to_owned();
+                        restart = Some((
+                            download.gid.clone(),
+                            download.uri.clone(),
+                            download.dir.clone(),
+                            download.generation,
+                        ));
+                    }
+                    _ => {
+                        let download = &mut inner.downloads[position];
+                        if let Some(stop) = download.active_stop.take() {
+                            stop.store(true, Ordering::SeqCst);
+                        }
+                        download.generation += 1;
+                        download.status = "paused".to_owned();
+                        if download.completed_length == 0 {
+                            download.completed_length = std::fs::metadata(&download.path)
+                                .map(|meta| meta.len())
+                                .unwrap_or(0);
+                        }
+                    }
                 }
-                "aria2.removeDownloadResult" => {
-                    inner.downloads[position].cancel.store(true, Ordering::SeqCst);
-                    inner.downloads.remove(position);
-                }
-                "aria2.unpause" => inner.downloads[position].status = "waiting".to_owned(),
-                _ => {
-                    let download = &mut inner.downloads[position];
-                    download.cancel.store(true, Ordering::SeqCst);
-                    download.status = "paused".to_owned();
-                    download.completed_length = 0;
-                }
+            }
+            if let Some((gid, uri, dir, generation)) = restart {
+                spawn_fetch(
+                    state,
+                    gid.clone(),
+                    vec![uri],
+                    dir,
+                    state.ca.clone(),
+                    true,
+                    generation,
+                );
             }
             Ok(Value::String(gid.to_owned()))
         }
-        "aria2.pauseAll" | "aria2.forcePauseAll" | "aria2.unpauseAll"
+        "aria2.pauseAll"
+        | "aria2.forcePauseAll"
+        | "aria2.unpauseAll"
         | "aria2.purgeDownloadResult" => {
-            let mut inner = state.inner.lock().expect("RPC state poisoned");
-            if method == "aria2.purgeDownloadResult" {
-                inner.downloads.retain(|download| download.status != "complete");
-            } else {
-                let status = if method == "aria2.unpauseAll" {
-                    "waiting"
+            let mut restarts = Vec::new();
+            {
+                let mut inner = state.inner.lock().expect("RPC state poisoned");
+                if method == "aria2.purgeDownloadResult" {
+                    inner
+                        .downloads
+                        .retain(|download| download.status != "complete");
+                } else if method == "aria2.unpauseAll" {
+                    for download in &mut inner.downloads {
+                        if download.status == "paused" {
+                            download.generation += 1;
+                            download.status = "waiting".to_owned();
+                            restarts.push((
+                                download.gid.clone(),
+                                download.uri.clone(),
+                                download.dir.clone(),
+                                download.generation,
+                            ));
+                        }
+                    }
                 } else {
-                    "paused"
-                };
-                for download in &mut inner.downloads {
-                    download.status = status.to_owned();
+                    for download in &mut inner.downloads {
+                        if is_terminal(&download.status) || download.status == "paused" {
+                            continue;
+                        }
+                        if let Some(stop) = download.active_stop.take() {
+                            stop.store(true, Ordering::SeqCst);
+                        }
+                        download.generation += 1;
+                        download.status = "paused".to_owned();
+                    }
                 }
+            }
+            for (gid, uri, dir, generation) in restarts {
+                spawn_fetch(
+                    state,
+                    gid,
+                    vec![uri],
+                    dir,
+                    state.ca.clone(),
+                    true,
+                    generation,
+                );
             }
             Ok(Value::String("OK".to_owned()))
         }
-        "aria2.changePosition" | "aria2.changeUri" | "aria2.changeOption"
+        "aria2.changePosition"
+        | "aria2.changeUri"
+        | "aria2.changeOption"
         | "aria2.changeGlobalOption" => Ok(Value::String("OK".to_owned())),
         "aria2.shutdown" | "aria2.forceShutdown" => Ok(Value::String("OK".to_owned())),
         _ => Err(format!("No such method: {method}")),
@@ -853,7 +1011,10 @@ fn decode_xml_entity(name: &str) -> String {
         "quot" | "#34" | "#x22" | "#X22" => "\"".to_owned(),
         "apos" | "#39" | "#x27" | "#X27" => "'".to_owned(),
         other if other.starts_with('#') => {
-            let (radix, digits) = match other.strip_prefix("#x").or_else(|| other.strip_prefix("#X")) {
+            let (radix, digits) = match other
+                .strip_prefix("#x")
+                .or_else(|| other.strip_prefix("#X"))
+            {
                 Some(rest) => (16, rest),
                 None => (10, &other[1..]),
             };
@@ -1095,9 +1256,10 @@ mod tests {
         let state = Mutex::new(RpcState::default());
         let gid = new_gid(&state);
         assert_eq!(gid.len(), 16);
-        assert!(gid
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()));
+        assert!(
+            gid.bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        );
     }
 
     #[test]
@@ -1134,6 +1296,8 @@ mod tests {
             error_code: "1".to_owned(),
             error_message: aria2_error_message("connect"),
             cancel: Arc::new(AtomicBool::new(false)),
+            active_stop: None,
+            generation: 0,
         };
         let status = status_of(&download);
         assert!(status.get("bitfield").is_none());
@@ -1154,7 +1318,10 @@ mod tests {
 
     #[test]
     fn e15_http_404_maps_to_aria2_error_code_3() {
-        assert_eq!(aria2_error("http-404"), ("3".to_owned(), "Resource not found".to_owned()));
+        assert_eq!(
+            aria2_error("http-404"),
+            ("3".to_owned(), "Resource not found".to_owned())
+        );
     }
 
     #[test]
@@ -1173,6 +1340,8 @@ mod tests {
             error_code: "0".to_owned(),
             error_message: String::new(),
             cancel: Arc::new(AtomicBool::new(false)),
+            active_stop: None,
+            generation: 0,
         };
         let status = status_of(&download);
         assert!(status.get("errorCode").is_none());
@@ -1187,5 +1356,264 @@ mod tests {
             normalize_uri("http://127.0.0.1:18080/1kib.bin?x=Ay=é"),
             "http://127.0.0.1:18080/1kib.bin?x=Ay=%C3%A9"
         );
+    }
+
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
+
+    fn temp_dir(label: &str) -> String {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "aria2-rpc-test-{label}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&path).expect("temp dir");
+        path.to_string_lossy().into_owned()
+    }
+
+    fn http_wire(status: &str, content_length: usize, extra: &str, body: &[u8]) -> Vec<u8> {
+        let mut out =
+            format!("HTTP/1.1 {status}\r\nContent-Length: {content_length}\r\n{extra}\r\n")
+                .into_bytes();
+        out.extend_from_slice(body);
+        out
+    }
+
+    /// Loopback-only fixture with one request per connection. Response bytes
+    /// are supplied by the test, so no production code sees a fixture name.
+    fn spawn_http<F>(handler: F) -> u16
+    where
+        F: Fn(String) -> Vec<u8> + Send + 'static,
+    {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("loopback listener");
+        let port = listener.local_addr().expect("addr").port();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut head = [0u8; 4096];
+                let read = stream.read(&mut head).unwrap_or(0);
+                let request = String::from_utf8_lossy(&head[..read]).into_owned();
+                let response = handler(request);
+                let _ = stream.write_all(&response);
+            }
+        });
+        port
+    }
+
+    fn state(dir: String) -> AppState {
+        AppState {
+            inner: Arc::new(Mutex::new(RpcState::default())),
+            secret: None,
+            dir,
+            ca: None,
+        }
+    }
+
+    async fn add_uri(state: &AppState, uri: String) -> String {
+        execute(state, "aria2.addUri", vec![json!([uri])])
+            .await
+            .expect("addUri")
+            .as_str()
+            .expect("gid")
+            .to_owned()
+    }
+
+    async fn wait_for_status(state: &AppState, gid: &str, wanted: &str) -> Value {
+        for _ in 0..200 {
+            let status = execute(state, "aria2.tellStatus", vec![json!(gid)])
+                .await
+                .expect("tellStatus");
+            if status["status"] == json!(wanted) {
+                return status;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("download {gid} never reached {wanted}");
+    }
+
+    fn fixture_download(gid: &str, status: &str) -> Download {
+        Download {
+            gid: gid.to_owned(),
+            status: status.to_owned(),
+            uri: "http://127.0.0.1:18080/1kib.bin".to_owned(),
+            path: String::new(),
+            dir: "downloads".to_owned(),
+            total_length: 1024,
+            completed_length: 0,
+            piece_length: 1 << 20,
+            num_pieces: 1,
+            bitfield: String::new(),
+            error_code: "0".to_owned(),
+            error_message: String::new(),
+            cancel: Arc::new(AtomicBool::new(false)),
+            active_stop: None,
+            generation: 0,
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn pause_then_unpause_resumes_and_keeps_partial_file() {
+        let dir = temp_dir("pause");
+        let full: Vec<u8> = (0..1024u16).map(|n| n as u8).collect();
+        let output = format!("{dir}/1kib.bin");
+        let control = format!("{output}.aria2");
+        // A half-downloaded file plus its control file: pause must preserve
+        // both; only remove is allowed to delete them.
+        std::fs::write(&output, &full[..512]).expect("partial file");
+        std::fs::write(&control, b"control").expect("control file");
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let full_for_server = full.clone();
+        let port = spawn_http(move |request| {
+            if request.starts_with("HEAD ") {
+                return http_wire("200 OK", 1024, "", &[]);
+            }
+            let range_start = request
+                .lines()
+                .find(|line| line.to_ascii_lowercase().starts_with("range:"))
+                .and_then(|line| line.split_once('='))
+                .and_then(|(_, spec)| spec.split_once('-'))
+                .and_then(|(start, _)| start.trim().parse::<usize>().ok());
+            if let Some(start) = range_start {
+                let body = &full_for_server[start..];
+                return http_wire(
+                    "206 Partial Content",
+                    body.len(),
+                    &format!("Content-Range: bytes {start}-1023/1024\r\n"),
+                    body,
+                );
+            }
+            let _ = started_tx.send(());
+            let _ = release_rx.recv();
+            http_wire("200 OK", 1024, "", &full_for_server)
+        });
+        let state = state(dir.clone());
+        let gid = add_uri(&state, format!("http://127.0.0.1:{port}/1kib.bin")).await;
+        started_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("first request started");
+        execute(&state, "aria2.pause", vec![json!(gid)])
+            .await
+            .expect("pause");
+        let paused = execute(&state, "aria2.tellStatus", vec![json!(gid)])
+            .await
+            .expect("tellStatus");
+        assert_eq!(paused["status"], json!("paused"));
+        let cancelled = state.inner.lock().expect("state").downloads[0]
+            .cancel
+            .load(Ordering::SeqCst);
+        assert!(!cancelled, "pause must not use remove's cancel path");
+        release_tx.send(()).expect("release");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(std::fs::read(&output).expect("partial kept").len(), 512);
+        assert!(std::fs::metadata(&control).is_ok(), "control file kept");
+        execute(&state, "aria2.unpause", vec![json!(gid)])
+            .await
+            .expect("unpause");
+        let done = wait_for_status(&state, &gid, "complete").await;
+        assert_eq!(done["completedLength"], json!("1024"));
+        assert_eq!(std::fs::read(&output).expect("completed file"), full);
+        assert!(
+            std::fs::metadata(&control).is_err(),
+            "control file removed on completion"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn http_status_errors_use_aria2_codes_and_one_used_uri() {
+        for (status, code, message) in [
+            (401u16, "24", "Authorization failed."),
+            (
+                403,
+                "22",
+                "The response status is not successful. status=403",
+            ),
+            (
+                500,
+                "22",
+                "The response status is not successful. status=500",
+            ),
+        ] {
+            let dir = temp_dir("status");
+            let port = spawn_http(move |_| {
+                let reason = match status {
+                    401 => "Unauthorized",
+                    403 => "Forbidden",
+                    _ => "Internal Server Error",
+                };
+                http_wire(&format!("{status} {reason}"), 0, "", &[])
+            });
+            let state = state(dir.clone());
+            let gid = add_uri(&state, format!("http://127.0.0.1:{port}/{status}")).await;
+            let failed = wait_for_status(&state, &gid, "error").await;
+            assert_eq!(failed["errorCode"], json!(code), "status {status}");
+            assert_eq!(failed["errorMessage"], json!(message), "status {status}");
+            let uris = failed["files"][0]["uris"].as_array().expect("uris");
+            assert_eq!(uris.len(), 1, "status {status}");
+            assert_eq!(uris[0]["status"], json!("used"));
+            std::fs::remove_dir_all(&dir).ok();
+        }
+    }
+
+    #[tokio::test]
+    async fn waiting_set_includes_paused_and_stopped_total_counts_terminal_only() {
+        let mut inner = RpcState::default();
+        for (gid, status) in [
+            ("a", "waiting"),
+            ("b", "paused"),
+            ("c", "active"),
+            ("d", "complete"),
+            ("e", "error"),
+        ] {
+            inner.downloads.push(fixture_download(gid, status));
+        }
+        let state = AppState {
+            inner: Arc::new(Mutex::new(inner)),
+            secret: None,
+            dir: "downloads".to_owned(),
+            ca: None,
+        };
+        let waiting = execute(&state, "aria2.tellWaiting", vec![])
+            .await
+            .expect("tellWaiting");
+        let gids: Vec<&str> = waiting
+            .as_array()
+            .expect("array")
+            .iter()
+            .map(|entry| entry["gid"].as_str().expect("gid"))
+            .collect();
+        assert_eq!(gids, vec!["a", "b"]);
+        let stat = execute(&state, "aria2.getGlobalStat", vec![])
+            .await
+            .expect("stat");
+        assert_eq!(stat["numWaiting"], json!("2"));
+        assert_eq!(stat["numStopped"], json!("2"));
+        assert_eq!(stat["numStoppedTotal"], json!("2"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn truncated_source_reports_total_bitfield_path_and_error_code() {
+        let dir = temp_dir("trunc");
+        let port = spawn_http(|_| http_wire("200 OK", 1024 * 1024, "", &vec![0x5a; 1000]));
+        let state = state(dir.clone());
+        let gid = add_uri(
+            &state,
+            format!("http://127.0.0.1:{port}/trunc/1mib.bin/1000"),
+        )
+        .await;
+        let failed = wait_for_status(&state, &gid, "error").await;
+        assert_eq!(failed["totalLength"], json!("1048576"));
+        assert_eq!(failed["numPieces"], json!("1"));
+        assert_eq!(failed["bitfield"], json!("00"));
+        assert_eq!(failed["files"][0]["path"], json!(format!("{dir}/1000")));
+        assert_eq!(failed["errorCode"], json!("8"));
+        assert_eq!(failed["errorMessage"], json!("No URI available."));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
