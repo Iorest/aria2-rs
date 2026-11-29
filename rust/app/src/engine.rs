@@ -948,11 +948,14 @@ pub fn rpc_fetch(
         Ok(()) => {}
         Err(kind) => {
             if kind == "eof" {
-                let completed_length = std::fs::metadata(&target.path)
+                let file_length = std::fs::metadata(&target.path)
                     .map(|meta| meta.len())
                     .unwrap_or(0);
                 let (total_length, piece_length) =
-                    control_file_meta(&target.path).unwrap_or((completed_length, 1 << 20));
+                    control_file_meta(&target.path).unwrap_or((file_length, 1 << 20));
+                let piece_length = piece_length.max(1);
+                // aria2 counts only completed pieces (RequestGroup.cc:908).
+                let completed_length = file_length / piece_length * piece_length;
                 let num_pieces = total_length.div_ceil(piece_length).max(1);
                 return Some(Err(FetchFailure {
                     kind,

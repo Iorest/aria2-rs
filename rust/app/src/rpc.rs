@@ -103,6 +103,9 @@ struct AppState {
 struct RpcState {
     downloads: Vec<Download>,
     serial: u64,
+    // Session-cumulative stopped results (RequestGroupMan.cc:920); purge and
+    // removeDownloadResult never decrement it.
+    stopped_total: u64,
 }
 
 #[derive(Clone)]
@@ -110,6 +113,7 @@ struct Download {
     gid: String,
     status: String,
     uri: String,
+    uris: Vec<String>,
     path: String,
     dir: String,
     total_length: u64,
@@ -476,14 +480,24 @@ fn aria2_error(kind: &str) -> (String, String) {
         ),
         "http-401" => ("24", "Authorization failed.".to_owned()),
         "http-404" => ("3", "Resource not found".to_owned()),
-        "eof" => ("8", "No URI available.".to_owned()),
-        other if other.starts_with("http-") => (
-            "22",
-            format!(
-                "The response status is not successful. status={}",
-                &other["http-".len()..]
-            ),
-        ),
+        // src/HttpConnection.cc:156 and DownloadCommand.cc:234: a short body
+        // is DL_RETRY_EX(EX_GOT_EOF) with no explicit code, so it inherits
+        // UNKNOWN_ERROR; message.h EX_GOT_EOF is the wire message.
+        "eof" => ("1", "Got EOF from the server.".to_owned()),
+        other if other.starts_with("http-") => {
+            let status = &other["http-".len()..];
+            // src/HttpSkipResponseCommand.cc:223-236: 502/503/504 are
+            // HTTP_SERVICE_UNAVAILABLE, other non-2xx are HTTP_PROTOCOL_ERROR.
+            let code = if matches!(status, "502" | "503" | "504") {
+                "29"
+            } else {
+                "22"
+            };
+            (
+                code,
+                format!("The response status is not successful. status={status}"),
+            )
+        }
         // aria2@1.37.0 src/error_code.h:1 UNKNOWN_ERROR. Internal kind names
         // are never wire values (E15).
         _ => ("1", "Unknown error.".to_owned()),
@@ -598,8 +612,20 @@ fn spawn_fetch(
     let task_stop = Arc::clone(&stop);
     {
         let mut inner = state.inner.lock().expect("RPC state poisoned");
-        if let Some(download) = inner.downloads.iter_mut().find(|d| d.gid == gid) {
-            download.active_stop = Some(stop);
+        let stale = match inner.downloads.iter_mut().find(|d| d.gid == gid) {
+            Some(download)
+                if download.generation == generation
+                    && matches!(download.status.as_str(), "active" | "waiting") =>
+            {
+                download.active_stop = Some(Arc::clone(&stop));
+                false
+            }
+            _ => true,
+        };
+        if stale {
+            // A pause landed between the caller's unlock and this task's
+            // first lock: never let the stale task write to disk.
+            stop.store(true, Ordering::SeqCst);
         }
     }
     let inner = Arc::clone(&state.inner);
@@ -646,6 +672,7 @@ fn spawn_fetch(
         {
             return;
         }
+        let counted = !is_terminal(&download.status);
         download.active_stop = None;
         match result {
             Some(Ok(fetched)) => {
@@ -675,6 +702,9 @@ fn spawn_fetch(
                 download.error_message = "URI is not provided.".to_owned();
                 download.path = String::new();
             }
+        }
+        if counted {
+            state.stopped_total += 1;
         }
     });
 }
@@ -709,7 +739,7 @@ async fn execute(state: &AppState, method: &str, params: Vec<Value>) -> Result<V
                 "downloadSpeed": "0",
                 "numActive": count("active"),
                 "numStopped": stopped.clone(),
-                "numStoppedTotal": stopped,
+                "numStoppedTotal": inner.stopped_total.to_string(),
                 "numWaiting": waiting,
                 "uploadSpeed": "0"
             }))
@@ -741,6 +771,7 @@ async fn execute(state: &AppState, method: &str, params: Vec<Value>) -> Result<V
                 gid: gid.clone(),
                 status: "active".to_owned(),
                 uri: first.clone(),
+                uris: uris.clone(),
                 dir: dir.clone(),
                 path: output,
                 total_length: 0,
@@ -863,6 +894,7 @@ async fn execute(state: &AppState, method: &str, params: Vec<Value>) -> Result<V
                 match method {
                     "aria2.remove" | "aria2.forceRemove" => {
                         let download = &mut inner.downloads[position];
+                        let counted = !is_terminal(&download.status);
                         download.cancel.store(true, Ordering::SeqCst);
                         if let Some(stop) = download.active_stop.take() {
                             stop.store(true, Ordering::SeqCst);
@@ -871,6 +903,9 @@ async fn execute(state: &AppState, method: &str, params: Vec<Value>) -> Result<V
                         download.status = "removed".to_owned();
                         download.error_code = "31".to_owned(); // src/error_code.h:77
                         download.error_message = String::new();
+                        if counted {
+                            inner.stopped_total += 1;
+                        }
                     }
                     "aria2.removeDownloadResult" => {
                         let download = &mut inner.downloads[position];
@@ -882,17 +917,23 @@ async fn execute(state: &AppState, method: &str, params: Vec<Value>) -> Result<V
                     }
                     "aria2.unpause" => {
                         let download = &mut inner.downloads[position];
+                        if download.status != "paused" {
+                            return Err(format!("GID#{gid} cannot be unpaused now"));
+                        }
                         download.generation += 1;
                         download.status = "waiting".to_owned();
                         restart = Some((
                             download.gid.clone(),
-                            download.uri.clone(),
+                            download.uris.clone(),
                             download.dir.clone(),
                             download.generation,
                         ));
                     }
                     _ => {
                         let download = &mut inner.downloads[position];
+                        if !matches!(download.status.as_str(), "active" | "waiting") {
+                            return Err(format!("GID#{gid} cannot be paused now"));
+                        }
                         if let Some(stop) = download.active_stop.take() {
                             stop.store(true, Ordering::SeqCst);
                         }
@@ -906,11 +947,11 @@ async fn execute(state: &AppState, method: &str, params: Vec<Value>) -> Result<V
                     }
                 }
             }
-            if let Some((gid, uri, dir, generation)) = restart {
+            if let Some((gid, uris, dir, generation)) = restart {
                 spawn_fetch(
                     state,
                     gid.clone(),
-                    vec![uri],
+                    uris,
                     dir,
                     state.ca.clone(),
                     true,
@@ -937,7 +978,7 @@ async fn execute(state: &AppState, method: &str, params: Vec<Value>) -> Result<V
                             download.status = "waiting".to_owned();
                             restarts.push((
                                 download.gid.clone(),
-                                download.uri.clone(),
+                                download.uris.clone(),
                                 download.dir.clone(),
                                 download.generation,
                             ));
@@ -956,16 +997,8 @@ async fn execute(state: &AppState, method: &str, params: Vec<Value>) -> Result<V
                     }
                 }
             }
-            for (gid, uri, dir, generation) in restarts {
-                spawn_fetch(
-                    state,
-                    gid,
-                    vec![uri],
-                    dir,
-                    state.ca.clone(),
-                    true,
-                    generation,
-                );
+            for (gid, uris, dir, generation) in restarts {
+                spawn_fetch(state, gid, uris, dir, state.ca.clone(), true, generation);
             }
             Ok(Value::String("OK".to_owned()))
         }
@@ -1286,6 +1319,7 @@ mod tests {
             gid: "0123456789abcdef".to_owned(),
             status: "error".to_owned(),
             uri: "http://127.0.0.1:18099/nope.bin".to_owned(),
+            uris: vec!["http://127.0.0.1:18099/nope.bin".to_owned()],
             path: String::new(),
             dir: "/tmp/aria2-dir".to_owned(),
             total_length: 0,
@@ -1330,6 +1364,7 @@ mod tests {
             gid: "0123456789abcdef".to_owned(),
             status: "active".to_owned(),
             uri: "http://127.0.0.1:18080/1kib.bin".to_owned(),
+            uris: vec!["http://127.0.0.1:18080/1kib.bin".to_owned()],
             path: "downloads/1kib.bin".to_owned(),
             dir: "downloads".to_owned(),
             total_length: 0,
@@ -1441,6 +1476,7 @@ mod tests {
             gid: gid.to_owned(),
             status: status.to_owned(),
             uri: "http://127.0.0.1:18080/1kib.bin".to_owned(),
+            uris: vec!["http://127.0.0.1:18080/1kib.bin".to_owned()],
             path: String::new(),
             dir: "downloads".to_owned(),
             total_length: 1024,
@@ -1539,6 +1575,21 @@ mod tests {
                 "22",
                 "The response status is not successful. status=500",
             ),
+            (
+                502,
+                "29",
+                "The response status is not successful. status=502",
+            ),
+            (
+                503,
+                "29",
+                "The response status is not successful. status=503",
+            ),
+            (
+                504,
+                "29",
+                "The response status is not successful. status=504",
+            ),
         ] {
             let dir = temp_dir("status");
             let port = spawn_http(move |_| {
@@ -1573,6 +1624,7 @@ mod tests {
         ] {
             inner.downloads.push(fixture_download(gid, status));
         }
+        inner.stopped_total = 2;
         let state = AppState {
             inner: Arc::new(Mutex::new(inner)),
             secret: None,
@@ -1612,8 +1664,64 @@ mod tests {
         assert_eq!(failed["numPieces"], json!("1"));
         assert_eq!(failed["bitfield"], json!("00"));
         assert_eq!(failed["files"][0]["path"], json!(format!("{dir}/1000")));
-        assert_eq!(failed["errorCode"], json!("8"));
-        assert_eq!(failed["errorMessage"], json!("No URI available."));
+        assert_eq!(failed["errorCode"], json!("1"));
+        assert_eq!(failed["errorMessage"], json!("Got EOF from the server."));
+        assert_eq!(failed["completedLength"], json!("0"));
+        assert_eq!(failed["files"][0]["completedLength"], json!("0"));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stopped_total_is_cumulative_after_remove_download_result() {
+        let dir = temp_dir("stopped-total");
+        let port = spawn_http(|_| http_wire("404 Not Found", 0, "", &[]));
+        let state = state(dir.clone());
+        let gid = add_uri(&state, format!("http://127.0.0.1:{port}/nope")).await;
+        wait_for_status(&state, &gid, "error").await;
+        let stat = execute(&state, "aria2.getGlobalStat", vec![])
+            .await
+            .expect("stat");
+        assert_eq!(stat["numStopped"], json!("1"));
+        assert_eq!(stat["numStoppedTotal"], json!("1"));
+        execute(&state, "aria2.removeDownloadResult", vec![json!(gid)])
+            .await
+            .expect("removeDownloadResult");
+        let stat = execute(&state, "aria2.getGlobalStat", vec![])
+            .await
+            .expect("stat after removal");
+        assert_eq!(stat["numStopped"], json!("0"));
+        assert_eq!(
+            stat["numStoppedTotal"],
+            json!("1"),
+            "stopped total is session cumulative (RequestGroupMan.cc:920)"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn control_methods_reject_terminal_gids() {
+        let inner = {
+            let mut inner = RpcState::default();
+            inner.downloads.push(fixture_download("done", "complete"));
+            inner
+        };
+        let state = AppState {
+            inner: Arc::new(Mutex::new(inner)),
+            secret: None,
+            dir: "downloads".to_owned(),
+            ca: None,
+        };
+        let error = execute(&state, "aria2.unpause", vec![json!("done")])
+            .await
+            .expect_err("unpause of a completed GID must fail");
+        assert_eq!(error, "GID#done cannot be unpaused now");
+        let error = execute(&state, "aria2.pause", vec![json!("done")])
+            .await
+            .expect_err("pause of a completed GID must fail");
+        assert_eq!(error, "GID#done cannot be paused now");
+        let status = execute(&state, "aria2.tellStatus", vec![json!("done")])
+            .await
+            .expect("tellStatus");
+        assert_eq!(status["status"], json!("complete"));
     }
 }
