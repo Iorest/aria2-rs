@@ -64,6 +64,22 @@ class ErrorPathGateTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("OK", result.stdout)
 
+    def test_happy_paths_only_do_not_cover(self):
+        # Reviewer repro: delete every json/xml error case but keep happy paths
+        # and the 404 family; both error families must go red.
+        with tempfile.TemporaryDirectory() as tmp:
+            report = write_case_set(
+                Path(tmp),
+                "rpc",
+                ["zz-404-add-uri", "json-unknown-path",
+                 "json-add-uri", "json-batch", "xml-add-uri", "xml-get-version"],
+            )
+            result = run_checker(report)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("rpc-json-err", result.stdout)
+            self.assertIn("rpc-xml-err", result.stdout)
+            self.assertNotIn("http-404", result.stdout)
+
     def test_missing_family_exits_nonzero_with_family_name(self):
         with tempfile.TemporaryDirectory() as tmp:
             report = write_case_set(

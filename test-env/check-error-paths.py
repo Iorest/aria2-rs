@@ -11,21 +11,38 @@ Fields used, verified against the installed 4.2.0 `ReplayOutcome`:
 Case names come from the case set's `rust-anything.json` -> `recorded` list:
 the replay JSON has aggregate `passed`/`total` but no per-case `cases` field.
 
-A family is covered when at least one recorded case with its name prefix
-is neither a failure nor a fallback in any of the supplied reports.
+A family is covered when at least one of its *explicit* error-path cases is
+recorded, not a failure and not a fallback in any of the supplied reports.
+Happy-path cases never count, even when they share a channel prefix.
 """
 
 import json
 import sys
 from pathlib import Path
 
-# Only families the front door actually answers. Prefixes match real case names.
+# Only families the front door actually answers. Each name is a verified
+# error-path case (non-2xx HTTP status or JSON-RPC/XML-RPC fault); a bare
+# `json-`/`xml-` prefix would let happy paths satisfy the assertion.
 FAMILIES = {
-    # `zz-404-*` is the recorded 404 download error path; `json-unknown-path`
-    # is the HTTP-404 transport error path, both answered by the front door.
-    "http-404": ("zz-404", "json-unknown-path"),
-    "rpc-json-err": ("json-",),
-    "rpc-xml-err": ("xml-",),
+    # 404 download error path (zz-404-*) and HTTP-404 transport error path.
+    "http-404": (
+        "zz-404-add-uri",
+        "zz-404-global-stat",
+        "json-unknown-path",
+    ),
+    "rpc-json-err": (
+        "json-invalid-request",
+        "json-invalid-params",
+        "json-parse-error",
+        "json-tell-status-missing",
+        "json-unauthorized",
+        "json-unknown-method",
+    ),
+    "rpc-xml-err": (
+        "xml-malformed",
+        "xml-tell-status-missing",
+        "xml-unauthorized",
+    ),
 }
 
 # Deliberately excluded (adding them would make CI red for work not taken over):
@@ -63,8 +80,8 @@ def main(argv):
         fallback |= one_fallback
 
     missing = []
-    for family, prefixes in FAMILIES.items():
-        hits = {name for name in passed if name.startswith(prefixes)}
+    for family, names in FAMILIES.items():
+        hits = passed.intersection(names)
         if not hits or hits <= fallback:
             missing.append(family)
 

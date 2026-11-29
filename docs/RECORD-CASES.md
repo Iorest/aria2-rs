@@ -92,7 +92,7 @@ TELE-96（0.8）交付物。阶段 1 任务（TELE-97）可直接引用 §3 与 
 | G2 前门回放 | `rust-anything app replay . --build "test-env/replay-home.sh <front-door 二进制>"` | exit 0，`Passed: N/N` 且 fallback 低于上一阶段基线 | TELE-97 落地 front-door 后；阶段 2 起加 HOME wrapper |
 | G3 报告零漂移 | replay 后 `git diff --exit-code -- rust/app-cases` | diff 为空；有 diff 即 PR 必须有意更新快照并在描述中指出对应行为变化与口径编号 | 首轮 |
 | G4 fallback 下降 | 同 G2，断言 Fallback rate ≤ 上一阶段基线（数字记入 rust/MAP.md） | 阈值递减 | 阶段 2 起，首轮占位 |
-| G5 前门族错误路径覆盖 | G2 两份回放加 `--json` 输出报告，再跑 `python3 test-env/check-error-paths.py <cli.json> <rpc.json>` | 清单 `FAMILIES` 每族至少一条 `passed` 且不在 `fallback.names` 的用例；缺族非零退出并打印族名 | TELE-115 起（高风险 owner-only 合并） |
+| G5 前门族错误路径覆盖 | G2 两份回放加 `--json` 输出报告，跑 `python3 -m unittest discover -s test-env -p 'test_check_error_paths.py'` 与 `python3 test-env/check-error-paths.py <cli.json> <rpc.json>` | `FAMILIES` 显式列出每族的真实错误用例名（不用 `json-`/`xml-` 整族前缀，happy path 不算覆盖），每族至少一条 `passed` 且不在 `fallback.names`；缺族非零退出并打印族名 | TELE-115 起（高风险 owner-only 合并） |
 
 CI 步骤（GitHub Actions job 草案，可直帖）：
 
