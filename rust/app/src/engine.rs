@@ -18,6 +18,8 @@ use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::TcpStream;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use sha1::{Digest, Sha1};
 
@@ -37,6 +39,8 @@ struct Options {
     min_split: u64,
     split: usize,
     resume: bool,
+    // Engine-internal stop flag for RPC pause; no CLI option sets it.
+    stop: Option<Arc<AtomicBool>>,
     dry_run: bool,
     checksum: Option<(String, String)>,
     input: Option<String>,
@@ -669,7 +673,17 @@ fn write_control_file(path: &str, total: u64, piece_length: u64) -> std::io::Res
     std::fs::write(format!("{path}.aria2"), bytes)
 }
 
+/// RPC pause stops an in-flight task before it writes a file; the CLI path
+/// never sets this flag.
+fn stopped(opts: &Options) -> bool {
+    opts.stop
+        .as_ref()
+        .is_some_and(|stop| stop.load(Ordering::SeqCst))
+}
 fn download(target: &Target, opts: &Options) -> Option<Result<(), String>> {
+    if stopped(opts) {
+        return Some(Err("cancelled".to_owned()));
+    }
     let local = if opts.resume {
         std::fs::metadata(&target.path)
             .map(|m| m.len())
@@ -711,6 +725,9 @@ fn download(target: &Target, opts: &Options) -> Option<Result<(), String>> {
             .content_length
             .is_some_and(|len| len > response.body.len() as u64)
         {
+            if stopped(opts) {
+                return Some(Err("cancelled".to_owned()));
+            }
             let total = total.or(response.content_length).unwrap_or(0);
             let _ = std::fs::write(&target.path, &response.body);
             let _ = write_control_file(&target.path, total, 1 << 20);
@@ -719,6 +736,9 @@ fn download(target: &Target, opts: &Options) -> Option<Result<(), String>> {
         // A 200 answering a Range request means the server ignored it; the
         // response is a full representation and must replace the partial file.
         let overwrite = range.is_some() && response.status == 200;
+        if stopped(opts) {
+            return Some(Err("cancelled".to_owned()));
+        }
         let mut file = match open_output(&target.path, opts.resume && !overwrite) {
             Ok(f) => f,
             Err(_) => return Some(Err("io".to_owned())),
@@ -757,6 +777,9 @@ fn download(target: &Target, opts: &Options) -> Option<Result<(), String>> {
         if part.status != 206 || part.body.len() as u64 != end - start + 1 {
             return None;
         }
+    }
+    if stopped(opts) {
+        return Some(Err("cancelled".to_owned()));
     }
     let mut file = match OpenOptions::new()
         .read(true)
@@ -865,19 +888,97 @@ fn completed_bitfield(num_pieces: u64) -> String {
     bits.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// Runs one URI through the same download core as the CLI front door, without
-/// printing the CLI's terminal summary. `None` means the URI is not ours.
-pub fn rpc_fetch(uri: &str, dir: &str, ca: Option<&str>) -> Option<Result<Fetched, String>> {
+/// Bitfield of a partial download: only fully stored pieces are set.
+fn partial_bitfield(completed: u64, piece_length: u64, num_pieces: u64) -> String {
+    let mut bits = vec![0u8; num_pieces.div_ceil(8) as usize];
+    for piece in 0..num_pieces {
+        if completed >= (piece + 1) * piece_length {
+            bits[(piece / 8) as usize] |= 0x80 >> (piece % 8);
+        }
+    }
+    bits.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Total length and piece length from the control file aria2 leaves beside a
+/// truncated download (EQUIVALENCE E12 binary layout).
+fn control_file_meta(path: &str) -> Option<(u64, u64)> {
+    let bytes = std::fs::read(format!("{path}.aria2")).ok()?;
+    if bytes.len() < 34 || bytes[0..2] != [0x00, 0x01] {
+        return None;
+    }
+    let piece_length = u32::from_be_bytes(bytes[10..14].try_into().ok()?) as u64;
+    let total = u64::from_be_bytes(bytes[14..22].try_into().ok()?);
+    Some((total, piece_length))
+}
+
+/// Failure detail needed by tellStatus (E15): a truncated source keeps the
+/// remote length and its partial bitfield; HTTP status errors have no file.
+#[derive(Debug, Clone)]
+pub struct FetchFailure {
+    pub kind: String,
+    pub path: String,
+    pub total_length: u64,
+    pub completed_length: u64,
+    pub piece_length: u64,
+    pub num_pieces: u64,
+    pub bitfield: String,
+}
+
+#[derive(Clone, Default)]
+pub struct FetchOptions {
+    pub resume: bool,
+    pub stop: Option<Arc<AtomicBool>>,
+}
+
+pub fn rpc_fetch(
+    uri: &str,
+    dir: &str,
+    ca: Option<&str>,
+    options: FetchOptions,
+) -> Option<Result<Fetched, FetchFailure>> {
     let opts = Options {
         dir: dir.to_owned(),
         ca_cert: ca.map(str::to_owned),
+        resume: options.resume,
+        stop: options.stop,
         ..Options::default()
     };
     let target = target_for(uri, &opts)?;
     match download(&target, &opts)? {
         Ok(()) => {}
-        Err(kind) => return Some(Err(kind)),
+        Err(kind) => {
+            if kind == "eof" {
+                let file_length = std::fs::metadata(&target.path)
+                    .map(|meta| meta.len())
+                    .unwrap_or(0);
+                let (total_length, piece_length) =
+                    control_file_meta(&target.path).unwrap_or((file_length, 1 << 20));
+                let piece_length = piece_length.max(1);
+                // aria2 counts only completed pieces (RequestGroup.cc:908).
+                let completed_length = file_length / piece_length * piece_length;
+                let num_pieces = total_length.div_ceil(piece_length).max(1);
+                return Some(Err(FetchFailure {
+                    kind,
+                    path: target.path,
+                    total_length,
+                    completed_length,
+                    piece_length,
+                    num_pieces,
+                    bitfield: partial_bitfield(completed_length, piece_length, num_pieces),
+                }));
+            }
+            return Some(Err(FetchFailure {
+                kind,
+                path: String::new(),
+                total_length: 0,
+                completed_length: 0,
+                piece_length: 1 << 20,
+                num_pieces: 0,
+                bitfield: String::new(),
+            }));
+        }
     }
+    let _ = std::fs::remove_file(format!("{}.aria2", target.path));
     let total_length = std::fs::metadata(&target.path).ok()?.len();
     let piece_length = 1 << 20;
     let num_pieces = total_length.div_ceil(piece_length).max(1);
