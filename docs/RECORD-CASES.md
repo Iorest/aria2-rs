@@ -62,7 +62,7 @@ TELE-96（0.8）交付物。阶段 1 任务（TELE-97）可直接引用 §3 与 
 
 ### 3.3 延后来源（不进首轮，各阶段任务引用本节回填）
 
-- **RPC（阶段 3，TELE-99 已回填）**：手册 §EXAMPLE › RPC（SSL/TLS）与 OPTIONS 里 `aria2.addUri`/`tellStatus`/`system.listMethods` 等的 JSON-RPC/XML-RPC 示例；录制形态 `app record --http`，端口按 TEST-ENV §5 阶段扩展点。实测 28 例落在 `rpc-cases/rust/app-cases/http/`（独立于 185 条 CLI 用例，因 4.2.0 每个录制根只有一个 `config.http` 开关），输入清单 `cases/rpc.jsonl`，原版 28/28、前门 28/28、fallback=0.0%。
+- **RPC（阶段 3，TELE-99 已回填；TELE-115 补错误路径）**：手册 §EXAMPLE › RPC（SSL/TLS）与 OPTIONS 里 `aria2.addUri`/`tellStatus`/`system.listMethods` 等的 JSON-RPC/XML-RPC 示例；录制形态 `app record --http`，端口按 TEST-ENV §5 阶段扩展点。实测 30 例落在 `rpc-cases/rust/app-cases/http/`（独立于 185 条 CLI 用例，因 4.2.0 每个录制根只有一个 `config.http` 开关），输入清单 `cases/rpc.jsonl`，原版 30/30、前门 30/30、fallback=0.0%。其中 `zz-404-*` 两条为 TELE-115 补的 404 下载错误路径录制（addUri 404 + getGlobalStat 停止计数），与既有 `json-parse-error`/`xml-malformed` 等错误用例共同供 G5 断言。
 - **BitTorrent（阶段 4）**：§EXAMPLE › BitTorrent Download 全部（本地 torrent、magnet、-j2、-T 混跑、select-file、index-out、seed 条件、tracker 替换、DHT、加密）。夹具自制 metainfo + 本地 tracker。
 - **Metalink（阶段 5）**：§EXAMPLE › Metalink Download 全部 + `-V` 修复（Throttle 示例顺带）。夹具自制 XML。
 - **代理示例**（Using a proxy 两组）：与 TEST-ENV §6 死代理防线直接冲突，**永不录制**；代理失败语义已由公共参数在每条用例中体现。
@@ -92,6 +92,7 @@ TELE-96（0.8）交付物。阶段 1 任务（TELE-97）可直接引用 §3 与 
 | G2 前门回放 | `rust-anything app replay . --build "test-env/replay-home.sh <front-door 二进制>"` | exit 0，`Passed: N/N` 且 fallback 低于上一阶段基线 | TELE-97 落地 front-door 后；阶段 2 起加 HOME wrapper |
 | G3 报告零漂移 | replay 后 `git diff --exit-code -- rust/app-cases` | diff 为空；有 diff 即 PR 必须有意更新快照并在描述中指出对应行为变化与口径编号 | 首轮 |
 | G4 fallback 下降 | 同 G2，断言 Fallback rate ≤ 上一阶段基线（数字记入 rust/MAP.md） | 阈值递减 | 阶段 2 起，首轮占位 |
+| G5 前门族错误路径覆盖 | G2 两份回放加 `--json` 输出报告，再跑 `python3 test-env/check-error-paths.py <cli.json> <rpc.json>` | 清单 `FAMILIES` 每族至少一条 `passed` 且不在 `fallback.names` 的用例；缺族非零退出并打印族名 | TELE-115 起（高风险 owner-only 合并） |
 
 CI 步骤（GitHub Actions job 草案，可直帖）：
 

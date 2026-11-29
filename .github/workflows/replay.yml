@@ -76,13 +76,25 @@ jobs:
         run: rust-anything app replay . --build "test-env/replay-home.sh $RUN"
 
       - name: G2 - front-door replay 100%, fallback below baseline
-        run: rust-anything app replay . --build "test-env/replay-home.sh rust/app/target/debug/aria2c"
+        run: |
+          rust-anything app replay . --build "test-env/replay-home.sh rust/app/target/debug/aria2c" \
+            --json > "$RUNNER_TEMP/cli-replay.json"
+          cat "$RUNNER_TEMP/cli-replay.json"
 
       - name: G1 - RPC original replay 100%
         run: rust-anything app replay rpc-cases
 
       - name: G2 - RPC front-door replay, zero fallback
-        run: rust-anything app replay rpc-cases --build "../test-env/replay-home.sh ../rust/app/target/debug/aria2c"
+        run: |
+          rust-anything app replay rpc-cases \
+            --build "../test-env/replay-home.sh ../rust/app/target/debug/aria2c" \
+            --json > "$RUNNER_TEMP/rpc-replay.json"
+          cat "$RUNNER_TEMP/rpc-replay.json"
+
+      - name: G5 - front-door families have non-fallback error-path cases
+        run: |
+          python3 test-env/check-error-paths.py \
+            "$RUNNER_TEMP/cli-replay.json" "$RUNNER_TEMP/rpc-replay.json"
 
       - name: G4 - combined fallback below stage-2 baseline 42.7%
         run: |
