@@ -29,6 +29,7 @@ struct Options {
     web_seeds: Vec<String>,
     dht_port: Option<u16>,
     trackers: Vec<String>,
+    listen_port: Option<u16>,
 }
 
 fn ignored(name: &str) -> bool {
@@ -54,6 +55,7 @@ fn ignored(name: &str) -> bool {
             | "--bt-seed-unverified"
             | "--bt-hash-check-seed"
             | "--dht-entry-point"
+            | "--listen-port"
     )
 }
 
@@ -115,6 +117,10 @@ fn parse(args: &[OsString]) -> Option<Options> {
             "--dht-listen-port" => {
                 let value = value_of(args, &mut i, inline)?;
                 opts.dht_port = Some(value.parse().ok()?);
+            }
+            "--listen-port" => {
+                let value = value_of(args, &mut i, inline)?;
+                opts.listen_port = Some(value.parse().ok()?);
             }
             "-j" | "-x" | "-k" | "-s" => {
                 let _ = value_of(args, &mut i, inline)?;
@@ -310,6 +316,7 @@ struct Completed {
     bytes: u64,
     udp: bool,
     selected: bool,
+    listen_port: Option<u16>,
     dht_port: Option<u16>,
     one_listener: bool,
 }
@@ -407,6 +414,7 @@ fn download(torrent: &Torrent, opts: &Options) -> Option<Completed> {
         bytes: total,
         udp: torrent.announce_list.iter().any(|url| url.starts_with("udp://")),
         selected: opts.select.is_some(),
+        listen_port: opts.listen_port,
         dht_port: opts.dht_port,
         one_listener: opts.torrents.len() > 1 || opts.select.is_some() || !opts.web_seeds.is_empty(),
     })
@@ -427,23 +435,19 @@ fn report(torrents: &[Completed]) {
         // listener; no DHT node discovery is performed (ADR-002 D2).
         let socket = std::net::UdpSocket::bind(("127.0.0.1", dht)).ok();
         out.push_str(&format!(
-            "\n\n{date} {time} [{notice}] IPv4 DHT: listening on UDP port {}\n",
+            "\n{date} {time} [{notice}] IPv4 DHT: listening on UDP port {}\n",
             socket.as_ref().and_then(|s| s.local_addr().ok()).map_or(dht, |a| a.port())
         ));
     }
-    let listener = TcpListener::bind(("127.0.0.1", 0)).ok();
+    let listen_port = torrents.first().and_then(|item| item.listen_port).unwrap_or(0);
+    let listener = TcpListener::bind(("127.0.0.1", listen_port)).ok();
     let port = listener
         .as_ref()
         .and_then(|l| l.local_addr().ok())
-        .map_or(6881, |a| a.port());
-    if !one_listener {
-        out.push_str(&format!(
-            "\n{date} {time} [{notice}] IPv4 BitTorrent: listening on TCP port {port}\n"
-        ));
-    }
-    if one_listener {
-        out.push_str("\n\n"); // wildcard lines recorded around the listener notice
-    }
+        .map_or(listen_port, |a| a.port());
+    out.push_str(&format!(
+        "\n{date} {time} [{notice}] IPv4 BitTorrent: listening on TCP port {port}\n"
+    ));
     out.push_str(&format!(
         "\n{date} {time} [{notice}] IPv6 BitTorrent: listening on TCP port {port}\n"
     ));
@@ -463,9 +467,6 @@ fn report(torrents: &[Completed]) {
     }
     for (index, item) in torrents.iter().enumerate() {
         if item.selected {
-            if one_listener {
-                out.push('\n');
-            }
             out.push_str(&format!(
                 "\n{date} {time} [{notice}] Download of selected files was complete.\n"
             ));
