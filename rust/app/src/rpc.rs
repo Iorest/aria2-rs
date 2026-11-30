@@ -116,6 +116,7 @@ struct Download {
     uris: Vec<String>,
     path: String,
     dir: String,
+    out: Option<String>,
     total_length: u64,
     completed_length: u64,
     piece_length: u64,
@@ -462,7 +463,11 @@ fn new_gid(state: &Mutex<RpcState>) -> String {
 }
 
 /// Output path aria2 would use for a URI in `dir` (EQUIVALENCE E9).
-fn output_path(uri: &str, dir: &str) -> String {
+/// `out` is joined under `dir` verbatim, including a leading slash.
+fn output_path(uri: &str, dir: &str, out: Option<&str>) -> String {
+    if let Some(out) = out {
+        return format!("{}/{}", dir.trim_end_matches('/'), out);
+    }
     let tail = uri.split(['?', '#']).next().unwrap_or(uri);
     match tail.rsplit('/').next() {
         Some(name) if !name.is_empty() => format!("{}/{}", dir.trim_end_matches('/'), name),
@@ -548,7 +553,8 @@ fn status_of(download: &Download) -> Value {
     }
     let mut file = serde_json::Map::new();
     let uri = download.uri.clone();
-    let path = if download.status == "complete"
+    let path = if download.out.is_some()
+        || download.status == "complete"
         || (download.status == "error" && !download.path.is_empty())
     {
         download.path.clone()
@@ -604,6 +610,7 @@ fn spawn_fetch(
     gid: String,
     uris: Vec<String>,
     dir: String,
+    out: Option<String>,
     ca: Option<String>,
     resume: bool,
     generation: u64,
@@ -642,6 +649,7 @@ fn spawn_fetch(
                     &dir,
                     ca.as_deref(),
                     engine::FetchOptions {
+                        out: out.clone(),
                         resume,
                         stop: Some(Arc::clone(&fetch_stop)),
                         ..Default::default()
@@ -689,7 +697,14 @@ fn spawn_fetch(
                 download.status = "error".to_owned();
                 download.error_code = code;
                 download.error_message = message;
-                download.path = failure.path;
+                // With `out`, aria2 reports the planned path even when the
+                // server rejects the request before any file is created;
+                // without it, only a real partial file has a path (E14).
+                if !failure.path.is_empty() {
+                    download.path = failure.path;
+                } else if download.out.is_none() {
+                    download.path.clear();
+                }
                 download.total_length = failure.total_length;
                 download.completed_length = failure.completed_length;
                 download.piece_length = failure.piece_length;
@@ -765,8 +780,14 @@ async fn execute(state: &AppState, method: &str, params: Vec<Value>) -> Result<V
                 .and_then(Value::as_str)
                 .unwrap_or(&state.dir)
                 .to_owned();
+            let out = params
+                .get(1)
+                .and_then(Value::as_object)
+                .and_then(|options| options.get("out"))
+                .and_then(Value::as_str)
+                .map(str::to_owned);
             let gid = new_gid(&state.inner);
-            let output = output_path(first, &dir);
+            let output = output_path(first, &dir, out.as_deref());
             let pending = Download {
                 gid: gid.clone(),
                 status: "active".to_owned(),
@@ -774,6 +795,7 @@ async fn execute(state: &AppState, method: &str, params: Vec<Value>) -> Result<V
                 uris: uris.clone(),
                 dir: dir.clone(),
                 path: output,
+                out: out.clone(),
                 total_length: 0,
                 completed_length: 0,
                 piece_length: 1 << 20,
@@ -794,7 +816,7 @@ async fn execute(state: &AppState, method: &str, params: Vec<Value>) -> Result<V
             // addUri returns immediately: clients must be able to observe the
             // active state while the download runs (E14/E15).
             let ca = state.ca.clone();
-            spawn_fetch(state, gid.clone(), uris, dir, ca, false, 0);
+            spawn_fetch(state, gid.clone(), uris, dir, out, ca, false, 0);
             Ok(Value::String(gid))
         }
         "aria2.tellStatus" => {
@@ -926,6 +948,7 @@ async fn execute(state: &AppState, method: &str, params: Vec<Value>) -> Result<V
                             download.gid.clone(),
                             download.uris.clone(),
                             download.dir.clone(),
+                            download.out.clone(),
                             download.generation,
                         ));
                     }
@@ -947,12 +970,13 @@ async fn execute(state: &AppState, method: &str, params: Vec<Value>) -> Result<V
                     }
                 }
             }
-            if let Some((gid, uris, dir, generation)) = restart {
+            if let Some((gid, uris, dir, out, generation)) = restart {
                 spawn_fetch(
                     state,
                     gid.clone(),
                     uris,
                     dir,
+                    out,
                     state.ca.clone(),
                     true,
                     generation,
@@ -980,6 +1004,7 @@ async fn execute(state: &AppState, method: &str, params: Vec<Value>) -> Result<V
                                 download.gid.clone(),
                                 download.uris.clone(),
                                 download.dir.clone(),
+                                download.out.clone(),
                                 download.generation,
                             ));
                         }
@@ -997,8 +1022,17 @@ async fn execute(state: &AppState, method: &str, params: Vec<Value>) -> Result<V
                     }
                 }
             }
-            for (gid, uris, dir, generation) in restarts {
-                spawn_fetch(state, gid, uris, dir, state.ca.clone(), true, generation);
+            for (gid, uris, dir, out, generation) in restarts {
+                spawn_fetch(
+                    state,
+                    gid,
+                    uris,
+                    dir,
+                    out,
+                    state.ca.clone(),
+                    true,
+                    generation,
+                );
             }
             Ok(Value::String("OK".to_owned()))
         }
@@ -1322,6 +1356,7 @@ mod tests {
             uris: vec!["http://127.0.0.1:18099/nope.bin".to_owned()],
             path: String::new(),
             dir: "/tmp/aria2-dir".to_owned(),
+            out: None,
             total_length: 0,
             completed_length: 0,
             piece_length: 1 << 20,
@@ -1367,6 +1402,7 @@ mod tests {
             uris: vec!["http://127.0.0.1:18080/1kib.bin".to_owned()],
             path: "downloads/1kib.bin".to_owned(),
             dir: "downloads".to_owned(),
+            out: None,
             total_length: 0,
             completed_length: 0,
             piece_length: 1 << 20,
@@ -1479,6 +1515,7 @@ mod tests {
             uris: vec!["http://127.0.0.1:18080/1kib.bin".to_owned()],
             path: String::new(),
             dir: "downloads".to_owned(),
+            out: None,
             total_length: 1024,
             completed_length: 0,
             piece_length: 1 << 20,
@@ -1723,5 +1760,128 @@ mod tests {
             .await
             .expect("tellStatus");
         assert_eq!(status["status"], json!("complete"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn out_option_derives_file_name_on_disk_and_in_status() {
+        let dir = temp_dir("out-complete");
+        let port = spawn_http(|_| http_wire("200 OK", 1024, "", &vec![0x41; 1024]));
+        let state = state(dir.clone());
+        let gid = execute(
+            &state,
+            "aria2.addUri",
+            vec![
+                json!([format!("http://127.0.0.1:{port}/1kib.bin")]),
+                json!({ "out": "t.bin" }),
+            ],
+        )
+        .await
+        .expect("addUri")
+        .as_str()
+        .expect("gid")
+        .to_owned();
+        let done = wait_for_status(&state, &gid, "complete").await;
+        assert_eq!(done["files"][0]["path"], json!(format!("{dir}/t.bin")));
+        assert_eq!(
+            std::fs::read(format!("{dir}/t.bin"))
+                .expect("out file")
+                .len(),
+            1024
+        );
+        assert!(
+            std::fs::metadata(format!("{dir}/1kib.bin")).is_err(),
+            "URI tail must not be used when out is set"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn out_option_derives_path_for_http_status_errors_without_a_file() {
+        let dir = temp_dir("out-403");
+        let port = spawn_http(|_| http_wire("403 Forbidden", 0, "", &[]));
+        let state = state(dir.clone());
+        let gid = execute(
+            &state,
+            "aria2.addUri",
+            vec![
+                json!([format!("http://127.0.0.1:{port}/403")]),
+                json!({ "out": "t.bin" }),
+            ],
+        )
+        .await
+        .expect("addUri")
+        .as_str()
+        .expect("gid")
+        .to_owned();
+        let failed = wait_for_status(&state, &gid, "error").await;
+        assert_eq!(failed["files"][0]["path"], json!(format!("{dir}/t.bin")));
+        assert_eq!(failed["errorCode"], json!("22"));
+        assert_eq!(std::fs::read_dir(&dir).expect("dir").count(), 0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn out_option_derives_path_for_truncated_downloads() {
+        let dir = temp_dir("out-trunc");
+        let port = spawn_http(|_| http_wire("200 OK", 1024 * 1024, "", &vec![0x5a; 1000]));
+        let state = state(dir.clone());
+        let gid = execute(
+            &state,
+            "aria2.addUri",
+            vec![
+                json!([format!("http://127.0.0.1:{port}/trunc")]),
+                json!({ "out": "t.bin" }),
+            ],
+        )
+        .await
+        .expect("addUri")
+        .as_str()
+        .expect("gid")
+        .to_owned();
+        let failed = wait_for_status(&state, &gid, "error").await;
+        assert_eq!(failed["files"][0]["path"], json!(format!("{dir}/t.bin")));
+        assert!(std::fs::metadata(format!("{dir}/t.bin")).is_ok());
+        assert!(std::fs::metadata(format!("{dir}/t.bin.aria2")).is_ok());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn out_option_sets_status_path_while_active() {
+        let dir = temp_dir("out-active");
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let port = spawn_http(move |request| {
+            if request.starts_with("HEAD ") {
+                return http_wire("200 OK", 1024, "", &[]);
+            }
+            let _ = started_tx.send(());
+            let _ = release_rx.recv();
+            http_wire("200 OK", 1024, "", &vec![0x41; 1024])
+        });
+        let state = state(dir.clone());
+        let gid = execute(
+            &state,
+            "aria2.addUri",
+            vec![
+                json!([format!("http://127.0.0.1:{port}/1kib.bin")]),
+                json!({ "out": "t.bin" }),
+            ],
+        )
+        .await
+        .expect("addUri")
+        .as_str()
+        .expect("gid")
+        .to_owned();
+        started_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("request started");
+        let active = execute(&state, "aria2.tellStatus", vec![json!(gid)])
+            .await
+            .expect("tellStatus");
+        assert_eq!(active["status"], json!("active"));
+        assert_eq!(active["files"][0]["path"], json!(format!("{dir}/t.bin")));
+        release_tx.send(()).expect("release");
+        wait_for_status(&state, &gid, "complete").await;
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

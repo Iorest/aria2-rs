@@ -35,6 +35,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 #[derive(Debug, Default)]
 struct Options {
     dir: String,
+    out: Option<String>,
     max_conn: usize,
     min_split: u64,
     split: usize,
@@ -231,6 +232,7 @@ fn target_for(uri: &str, opts: &Options) -> Option<Target> {
     if name.is_empty() {
         return None;
     }
+    let name = opts.out.as_deref().unwrap_or(name);
     Some(Target {
         uri: uri.to_owned(),
         path: format!("{}/{}", opts.dir, name),
@@ -926,6 +928,7 @@ pub struct FetchFailure {
 
 #[derive(Clone, Default)]
 pub struct FetchOptions {
+    pub out: Option<String>,
     pub resume: bool,
     pub stop: Option<Arc<AtomicBool>>,
 }
@@ -938,6 +941,7 @@ pub fn rpc_fetch(
 ) -> Option<Result<Fetched, FetchFailure>> {
     let opts = Options {
         dir: dir.to_owned(),
+        out: options.out,
         ca_cert: ca.map(str::to_owned),
         resume: options.resume,
         stop: options.stop,

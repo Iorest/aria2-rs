@@ -67,6 +67,8 @@
 | E18 | RPC 端点与传输 | 完全一致 | 路径固定：`/jsonrpc`（JSON-RPC，POST/GET/WebSocket 升级）、`/rpc`（XML-RPC）；批量调用、`token:` 鉴权前缀、GET 查询参数形式均确定 | `src/HttpServer.cc`（路径判断）；`src/RpcMethod.cc` `authorize`；MAN「JSON-RPC using HTTP GET」「JSON-RPC over WebSocket」 | EQ-E18 |
 | E19 | 文件日志（`--log <file>`） | 归一化后一致（N4、N1、N2） | 行格式与级别标记确定；时间戳随时钟变化 | `src/Logger.cc`（file sink 格式） | EQ-E19 |
 
+E9 在 RPC 的落点（TELE-117 黑盒差分）：`addUri` 的 `out` 选项同时决定磁盘产物名与 `files[].path`——两者均取 `dir/out`（`out` 的前导 `/` 直接拼接，不按绝对路径处理），活动态即可见；未指定 `out` 时产物取 URI 末段，`path` 只在完成态或存在实际部分文件（截断错误态）时非空。测试归属：`out_option_*` 契约测试 + 本地活服务器与原版差分。
+
 ### 系统行为
 
 | # | 口径 | 判定 | 理由 |
