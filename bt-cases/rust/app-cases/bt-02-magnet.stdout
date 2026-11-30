@@ -3,9 +3,9 @@
 
 [..] [..] [[1;32mNOTICE[0m] For BitTorrent Magnet URI, enabling DHT is strongly recommended. See --enable-dht option.
 
-[..] [..] [[1;32mNOTICE[0m] IPv4 BitTorrent: listening on TCP port [..]
+[..] [..] [[1;32mNOTICE[0m] IPv4 BitTorrent: listening on TCP port 17002
 
-[..] [..] [[1;32mNOTICE[0m] IPv6 BitTorrent: listening on TCP port [..]
+[..] [..] [[1;32mNOTICE[0m] IPv6 BitTorrent: listening on TCP port 17002
 [#[..] 0B/0B CN:0 SD:0 DL:0B]
 [#[..] 0B/0B CN:0 SD:0 DL:0B]
 

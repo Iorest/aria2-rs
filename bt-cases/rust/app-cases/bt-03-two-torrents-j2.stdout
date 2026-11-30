@@ -1,9 +1,9 @@
 
 [..] [..] [[1;32mNOTICE[0m] Downloading 2 item(s)
 
-...
+[..] [..] [[1;32mNOTICE[0m] IPv4 BitTorrent: listening on TCP port 17003
 
-[..] [..] [[1;32mNOTICE[0m] IPv6 BitTorrent: listening on TCP port [..]
+[..] [..] [[1;32mNOTICE[0m] IPv6 BitTorrent: listening on TCP port 17003
 
 [..] [..] [[1;32mNOTICE[0m] Seeding is over.
 
@@ -12,8 +12,8 @@
 [..] [..] [[1;32mNOTICE[0m] Download complete: downloads/single.bin
 
 [..] [..] [[1;32mNOTICE[0m] Your share ratio was 0.0, uploaded/downloaded=0B/64KiB
-[#[..] SEED(0.0) CN:0 SD:0]
-
+[..]
+...
 [..] [..] [[1;32mNOTICE[0m] Download complete: downloads/multi
 
 [..] [..] [[1;32mNOTICE[0m] Your share ratio was 0.0, uploaded/downloaded=0B/48KiB

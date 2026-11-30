@@ -1,4 +1,4 @@
 bin.name = "aria2c"
-args = ["--index-out=1=single-renamed.bin", "test-env/fixtures/bt/web.torrent"]
+args = ["--listen-port=17006", "--index-out=1=single-renamed.bin", "test-env/fixtures/bt/web.torrent"]
 status.code = 0
 fs.sandbox = true
