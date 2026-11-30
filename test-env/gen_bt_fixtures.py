@@ -68,6 +68,17 @@ def main():
     BT.mkdir(parents=True)
     HTTP.mkdir(parents=True, exist_ok=True)
 
+    # Earlier generator revisions left these names in the shared HTTP fixture
+    # root. Remove them before regenerating so the committed manifest matches
+    # a fresh checkout as well as a local re-run.
+    for stale in (
+        "a.bin", "b.bin", "url.bin", "single.torrent", "udp.torrent",
+        "url.torrent", "multi.torrent", "single-http.torrent",
+    ):
+        (HTTP / stale).unlink(missing_ok=True)
+    if (HTTP / "multi").exists():
+        shutil.rmtree(HTTP / "multi")
+
     single = pattern(64 * 1024)
     a = pattern(32 * 1024)
     b = pattern(16 * 1024)
