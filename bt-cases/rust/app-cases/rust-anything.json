@@ -2,6 +2,7 @@
   "schema": "rust-anything/app-cases@1",
   "name": "aria2c",
   "run": [
+    "test-env/replay-home.sh",
     "env/aria2-1.37.0/bin/aria2c",
     "--no-conf",
     "--dir=downloads",
