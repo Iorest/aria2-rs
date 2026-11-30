@@ -72,7 +72,7 @@
 
 - 引擎/底座单元的最终切分与命名（§3.2 暂名行）——阶段 1 `analyze --whole-app` plan 定稿后回填，同时校准 §3.1 是否拆分。
 - `bt-peer` 不拆（ADR-002 D4）：当前夹具只有 web seed，没有 peer 侧 golden；拆出的空壳单元无法验收，待可控本地 seeder 与 MSE 记录到位再重评。
-- DHT/MSE 行为契约（ADR-002 D2/D3）：本阶段 DHT 用例回落原版，MSE 只接受 flag；`bt-dht` / `bt-mse` 保持 open，owner 确认 ADR 后才可领取。
+- DHT/MSE 行为契约（ADR-002 D2/D3）：DHT 用例由前门绑定 loopback UDP 端口应答监听 NOTICE，MSE 只接受 flag；`bt-dht` / `bt-mse` 保持 open，owner 确认 ADR 后才可领取。
 
 ## 6. 范围外（不移植、不引入）
 

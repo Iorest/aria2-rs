@@ -94,6 +94,19 @@ check() {
   curl -fsS --max-time 3 "http://127.0.0.1:${BT_HTTP_TRACKER_PORT}/scrape?info_hash=0000000000000000000000000000000000000000" -o /dev/null
   line=$(lsof -nP -iUDP:"$BT_UDP_TRACKER_PORT" 2>/dev/null || true)
   [[ -n "$line" ]] || { echo "FAIL: UDP tracker not listening" >&2; return 1; }
+BT_UDP_TRACKER_PORT="$BT_UDP_TRACKER_PORT" python3 - <<'PY'
+import os
+import socket
+import struct
+
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+    sock.settimeout(3)
+    packet = struct.pack(">QII", 0x41727101980, 0, 1)
+    sock.sendto(packet, ("127.0.0.1", int(os.environ["BT_UDP_TRACKER_PORT"])))
+    action, txid, connection_id = struct.unpack(">IIQ", sock.recv(64)[:16])
+    assert (action, txid) == (0, 1), (action, txid)
+    assert connection_id != 0
+PY
 FTP_USER="$FTP_USER" FTP_PASS="$FTP_PASS" FTP_PORT="$FTP_PORT" python3 - <<'PY'
 import ftplib, io, os
 

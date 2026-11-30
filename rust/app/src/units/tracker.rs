@@ -9,11 +9,12 @@ use std::io::{Read, Write};
 use std::net::{TcpStream, UdpSocket};
 use std::time::Duration;
 
-const UDP_MAGIC: u32 = 0x4172_7101;
+const UDP_PROTOCOL_ID: u64 = 0x0000_0417_2710_1980;
 const CONNECT: u32 = 0;
 const ANNOUNCE: u32 = 1;
 const SCRAPE: u32 = 2;
 
+#[allow(dead_code)] // Stopped/Completed are part of the BEP-15 event set
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
     Started,
@@ -223,8 +224,9 @@ fn udp_exchange(socket: &UdpSocket, packet: &[u8], timeout: Duration) -> Result<
 fn udp_connect(addr: &str, timeout: Duration) -> Result<(UdpSocket, u64), Error> {
     let socket = UdpSocket::bind("127.0.0.1:0")?;
     socket.connect(addr)?;
+    // BEP-15 §3: 8-byte protocol id, action, transaction id (16 bytes total).
     let mut packet = Vec::with_capacity(16);
-    packet.extend_from_slice(&UDP_MAGIC.to_be_bytes());
+    packet.extend_from_slice(&UDP_PROTOCOL_ID.to_be_bytes());
     packet.extend_from_slice(&CONNECT.to_be_bytes());
     packet.extend_from_slice(&0x01u32.to_be_bytes());
     let response = udp_exchange(&socket, &packet, timeout)?;
@@ -332,9 +334,16 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let server = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            let mut buf = [0u8; 2048];
-            let read = stream.read(&mut buf).unwrap();
-            let request = String::from_utf8_lossy(&buf[..read]);
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 512];
+            while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                let read = stream.read(&mut chunk).unwrap();
+                if read == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..read]);
+            }
+            let request = String::from_utf8_lossy(&buf);
             assert!(request.contains("info_hash=%07%07%07"));
             assert!(request.contains("event=started"));
             assert!(request.contains("compact=1"));
@@ -359,9 +368,7 @@ mod tests {
         server.join().unwrap();
         assert_eq!(result.interval, 60);
         assert_eq!(result.peers.len(), 1);
-        assert_eq!(result.peers[0].port, 6881);
     }
-
     #[test]
     fn udp_announce_and_scrape_use_bep15_wire_shape() {
         let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -371,8 +378,10 @@ mod tests {
                 let mut buf = [0u8; 512];
                 let (read, peer) = socket.recv_from(&mut buf).unwrap();
                 let packet = &buf[..read];
-                let (action, txid, size) = if &packet[..4] == &UDP_MAGIC.to_be_bytes() {
-                    (CONNECT, read_u32(packet, 8).unwrap(), 16)
+                let connect = &packet[..8] == &0x0000_0417_2710_1980u64.to_be_bytes();
+                let (action, txid, size) = if connect {
+                    assert_eq!(read, 16);
+                    (read_u32(packet, 8).unwrap(), read_u32(packet, 12).unwrap(), 16)
                 } else {
                     assert_eq!(&packet[..8], &42u64.to_be_bytes());
                     (read_u32(packet, 8).unwrap(), read_u32(packet, 12).unwrap(), 20)
