@@ -462,24 +462,15 @@ fn new_gid(state: &Mutex<RpcState>) -> String {
         .collect()
 }
 
-/// Join `dir` and a file name the way aria2's `util::applyDir` does: an empty
-/// dir resolves to `./`, otherwise the two are concatenated verbatim.
-fn join_dir(dir: &str, name: &str) -> String {
-    if dir.is_empty() {
-        format!("./{name}")
-    } else {
-        format!("{dir}/{name}")
-    }
-}
-
 /// Output path aria2 would use for a URI in `dir` (EQUIVALENCE E9).
+/// Uses the engine's `util::applyDir` join so RPC path and disk path cannot drift.
 fn output_path(uri: &str, dir: &str, out: Option<&str>) -> String {
     if let Some(out) = out {
-        return join_dir(dir, out);
+        return engine::join_dir(dir, out);
     }
     let tail = uri.split(['?', '#']).next().unwrap_or(uri);
     match tail.rsplit('/').next() {
-        Some(name) if !name.is_empty() => join_dir(dir, name),
+        Some(name) if !name.is_empty() => engine::join_dir(dir, name),
         _ => dir.to_owned(),
     }
 }
@@ -1910,6 +1901,10 @@ mod tests {
         assert_eq!(
             output_path("http://127.0.0.1/1kib.bin", "", None),
             "./1kib.bin"
+        );
+        assert_eq!(
+            output_path("http://127.0.0.1/1kib.bin", "/", Some("t.bin")),
+            "/t.bin"
         );
     }
 

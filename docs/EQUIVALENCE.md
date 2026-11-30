@@ -67,7 +67,7 @@
 | E18 | RPC 端点与传输 | 完全一致 | 路径固定：`/jsonrpc`（JSON-RPC，POST/GET/WebSocket 升级）、`/rpc`（XML-RPC）；批量调用、`token:` 鉴权前缀、GET 查询参数形式均确定 | `src/HttpServer.cc`（路径判断）；`src/RpcMethod.cc` `authorize`；MAN「JSON-RPC using HTTP GET」「JSON-RPC over WebSocket」 | EQ-E18 |
 | E19 | 文件日志（`--log <file>`） | 归一化后一致（N4、N1、N2） | 行格式与级别标记确定；时间戳随时钟变化 | `src/Logger.cc`（file sink 格式） | EQ-E19 |
 
-E9 在 RPC 的落点（TELE-117 黑盒差分）：`addUri` 的 `out` 非空白时同时决定磁盘产物名与 `files[].path`——两者都按 `dir` 原样拼接 `out`（空 `dir` 归一为 `./`；`out` 的前导 `/` 不按绝对路径处理），活动态即可见；空白字符串 `out` 按未指定处理。未指定 `out` 时的 path 回填时机不在本句契约范围（既有差异另案跟踪）。测试归属：`out_option_*`/`blank_out_*` 契约测试 + 本地活服务器与原版差分。
+E9 在 RPC 的落点（TELE-117 黑盒差分）：`addUri` 的 `out` 非空白时同时决定磁盘产物名与 `files[].path`——两者都按 `util::applyDir` 规则拼接 `dir` 与 `out`（空 `dir` 为 `./`，`dir="/"` 只保留一个斜杠，其余原样拼接；`out` 的前导 `/` 不按绝对路径处理），活动态即可见；空白字符串 `out` 按未指定处理。未指定 `out` 时的 path 回填时机不在本句契约范围（既有差异另案跟踪）。测试归属：`out_option_*`/`blank_out_*` 契约测试 + 本地活服务器与原版差分。
 
 ### 系统行为
 

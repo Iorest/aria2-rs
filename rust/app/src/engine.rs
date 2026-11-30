@@ -221,6 +221,17 @@ fn authority_and_path(uri: &str) -> Option<(&str, u16, &str)> {
     Some((host, port, path))
 }
 
+/// Join `dir` and a file name like aria2@1.37.0 `src/util.cc:2098-2114`
+/// `util::applyDir`: empty dir becomes `./`, root keeps one slash, other dirs
+/// are concatenated verbatim. Shared with RPC so status and disk cannot drift.
+pub(crate) fn join_dir(dir: &str, name: &str) -> String {
+    match dir {
+        "" => format!("./{name}"),
+        "/" => format!("/{name}"),
+        _ => format!("{dir}/{name}"),
+    }
+}
+
 fn target_for(uri: &str, opts: &Options) -> Option<Target> {
     let (_, _, path) = authority_and_path(uri)?;
     let name = match opts.out.as_deref() {
@@ -236,10 +247,9 @@ fn target_for(uri: &str, opts: &Options) -> Option<Target> {
             name
         }
     };
-    let dir = if opts.dir.is_empty() { "." } else { &opts.dir };
     Some(Target {
         uri: uri.to_owned(),
-        path: format!("{dir}/{name}"),
+        path: join_dir(&opts.dir, name),
     })
 }
 
@@ -1156,5 +1166,16 @@ mod tests {
         };
         let target = target_for("http://127.0.0.1/1kib.bin", &opts).expect("target");
         assert_eq!(target.path, "./t.bin");
+    }
+
+    #[test]
+    fn target_for_root_dir_keeps_one_slash() {
+        let opts = Options {
+            dir: "/".to_owned(),
+            out: Some("t.bin".to_owned()),
+            ..Options::default()
+        };
+        let target = target_for("http://127.0.0.1/1kib.bin", &opts).expect("target");
+        assert_eq!(target.path, "/t.bin");
     }
 }
