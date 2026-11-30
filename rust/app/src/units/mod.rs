@@ -2,6 +2,7 @@
 
 pub mod metainfo;
 mod uri;
+pub mod tracker;
 
 use std::process::ExitCode;
 
