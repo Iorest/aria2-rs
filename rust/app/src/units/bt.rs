@@ -25,11 +25,13 @@ struct Options {
     select: Option<Vec<usize>>,
     index_out: HashMap<usize, String>,
     show_files: bool,
-    dht: bool,
+
     web_seeds: Vec<String>,
     dht_port: Option<u16>,
     trackers: Vec<String>,
     listen_port: Option<u16>,
+    exclude_trackers: Vec<String>,
+    dht_enabled: bool,
 }
 
 fn ignored(name: &str) -> bool {
@@ -47,13 +49,14 @@ fn ignored(name: &str) -> bool {
             | "--console-log-level"
             | "--seed-time"
             | "--seed-ratio"
-            | "--bt-exclude-tracker"
+
             | "--bt-require-crypto"
             | "--bt-min-crypto-level"
             | "--bt-save-metadata"
             | "--bt-stop-timeout"
             | "--bt-seed-unverified"
             | "--bt-hash-check-seed"
+
             | "--dht-entry-point"
             | "--listen-port"
     )
@@ -61,6 +64,7 @@ fn ignored(name: &str) -> bool {
 
 fn parse(args: &[OsString]) -> Option<Options> {
     let mut opts = Options {
+        dht_enabled: true,
         dir: PathBuf::from("downloads"),
         ..Options::default()
     };
@@ -108,9 +112,14 @@ fn parse(args: &[OsString]) -> Option<Options> {
                 let value = value_of(args, &mut i, inline)?;
                 opts.trackers.extend(value.split(',').map(str::to_owned));
             }
+            "--bt-exclude-tracker" => {
+                let value = value_of(args, &mut i, inline)?;
+                opts.exclude_trackers.extend(value.split(',').map(str::to_owned));
+            }
             "--enable-dht" => {
                 let value = value_of(args, &mut i, inline)?;
-                if value != "false" && value != "0" {
+                opts.dht_enabled = value != "false" && value != "0";
+                if opts.dht_enabled {
                     opts.dht_port = Some(opts.dht_port.unwrap_or(6881));
                 }
             }
@@ -126,8 +135,16 @@ fn parse(args: &[OsString]) -> Option<Options> {
                 let _ = value_of(args, &mut i, inline)?;
             }
             _ if ignored(name) => {
-                if inline.is_none() && !matches!(name, "--bt-exclude-tracker" | "--seed-time" | "--seed-ratio" | "--bt-stop-timeout") {
-                    i += 1; // flags in this recorder carry their value as the next word
+                let boolean_flag = matches!(
+                    name,
+                    "--no-conf"
+                        | "--bt-require-crypto"
+                        | "--bt-save-metadata"
+                        | "--bt-seed-unverified"
+                        | "--bt-hash-check-seed"
+                );
+                if inline.is_none() && !boolean_flag {
+                    i += 1; // value options may carry their value as the next word
                 }
             }
             _ if arg.starts_with('-') => return None,
@@ -261,33 +278,65 @@ fn http_get(url: &str) -> Option<Vec<u8>> {
     Some(raw[at..].to_vec())
 }
 
-fn announce(torrent: &Torrent, opts: &Options) {
-    let mut trackers = opts.trackers.clone();
-    trackers.extend(torrent.announce_list.iter().cloned());
+/// aria2@1.37.0 `--bt-exclude-tracker` removes trackers declared in the
+/// metainfo; explicitly supplied `--bt-tracker` values remain.
+fn selected_trackers(torrent: &Torrent, opts: &Options) -> Vec<String> {
+    let wildcard = opts.exclude_trackers.iter().any(|pattern| pattern == "*");
+    let mut out = opts.trackers.clone();
+    if !wildcard {
+        out.extend(
+            torrent
+                .announce_list
+                .iter()
+                .filter(|url| {
+                    !opts
+                        .exclude_trackers
+                        .iter()
+                        .any(|pattern| url.contains(pattern))
+                })
+                .cloned(),
+        );
+    }
+    out
+}
+
+fn announce(torrent: &Torrent, opts: &Options) -> bool {
     let req = Request {
         info_hash: torrent.info_hash,
         peer_id: *b"aria2-rs-test-peer00",
-        port: 6881,
+        port: opts.listen_port.unwrap_or(6881),
         uploaded: 0,
         downloaded: 0,
         left: torrent.total_length,
         event: Some(tracker::Event::Started),
         key: b"aria2rs",
     };
-    for url in trackers {
+    let mut udp_disabled = false;
+    for url in selected_trackers(torrent, opts) {
         if url.starts_with("http://") {
             let _ = tracker::http_announce(&url, &req, Duration::from_millis(500));
+            let _ = tracker::http_scrape(&url, &torrent.info_hash, Duration::from_millis(500));
+        } else if url.starts_with("udp://") {
+            let addr = url.strip_prefix("udp://").unwrap_or(&url);
+            if opts.dht_enabled {
+                let _ = tracker::udp_announce(addr, &req, Duration::from_millis(500));
+                let _ = tracker::udp_scrape(addr, &torrent.info_hash, Duration::from_millis(500));
+            } else {
+                udp_disabled = true;
+            }
         }
-        // UDP is deliberately left to the original (ADR-002 D2).
     }
+    udp_disabled
 }
 
 /// Control file for a partially selected multi-file torrent (E12/N7).
-fn write_control_file(path: &Path, torrent: &Torrent, selected: &[usize]) -> std::io::Result<()> {
-    let mut bitfield = vec![0u8; torrent.piece_count().div_ceil(8).max(1)];
+fn mark_selected_pieces(bitfield: &mut [u8], torrent: &Torrent, selected: &[usize]) {
+    if torrent.piece_count() == 0 {
+        return;
+    }
     let mut offset = 0u64;
     for (index, file) in torrent.files.iter().enumerate() {
-        if selected.contains(&(index + 1)) {
+        if file.length > 0 && selected.contains(&(index + 1)) {
             let first = (offset / torrent.piece_length) as usize;
             let last = ((offset + file.length - 1) / torrent.piece_length) as usize;
             for piece in first..=last.min(torrent.piece_count() - 1) {
@@ -296,8 +345,21 @@ fn write_control_file(path: &Path, torrent: &Torrent, selected: &[usize]) -> std
         }
         offset += file.length;
     }
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&[0x00, 0x01]);
+}
+
+fn write_control_file(path: &Path, torrent: &Torrent, selected: &[usize]) -> std::io::Result<()> {
+    let piece_count = torrent.piece_count();
+    let mut bitfield = vec![0u8; piece_count.div_ceil(8).max(1)];
+    if piece_count == 0 {
+        return Ok(());
+    }
+    mark_selected_pieces(&mut bitfield, torrent, selected);
+    write_control_bytes(path, torrent, &bitfield)
+}
+
+fn write_control_bytes(path: &Path, torrent: &Torrent, bitfield: &[u8]) -> std::io::Result<()> {
+    let mut bytes = Vec::with_capacity(54 + bitfield.len());
+    bytes.extend_from_slice(&[0x00, 0x01]); // version
     bytes.extend_from_slice(&1u32.to_be_bytes()); // extension: BT
     bytes.extend_from_slice(&20u32.to_be_bytes()); // infoHashLength
     bytes.extend_from_slice(&torrent.info_hash);
@@ -305,20 +367,55 @@ fn write_control_file(path: &Path, torrent: &Torrent, selected: &[usize]) -> std
     bytes.extend_from_slice(&torrent.total_length.to_be_bytes());
     bytes.extend_from_slice(&0u64.to_be_bytes()); // uploadLength
     bytes.extend_from_slice(&(bitfield.len() as u32).to_be_bytes());
-    bytes.extend_from_slice(&bitfield);
+    bytes.extend_from_slice(bitfield);
     bytes.extend_from_slice(&0u32.to_be_bytes()); // no in-flight pieces
     std::fs::write(path, bytes)
+}
+
+/// Read an aria2 control file (E12/N7). A mismatching or truncated file is
+/// treated as "no resume state" rather than a panic: external input is a
+/// trust boundary.
+fn read_control_file(path: &Path, torrent: &Torrent) -> Option<Vec<u8>> {
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.len() < 58 || bytes.get(..2) != Some(&[0x00, 0x01][..]) {
+        return None;
+    }
+    if u32::from_be_bytes(bytes.get(2..6)?.try_into().ok()?) != 1 {
+        return None;
+    }
+    if u32::from_be_bytes(bytes.get(6..10)?.try_into().ok()?) != 20 {
+        return None;
+    }
+    if bytes.get(10..30)? != torrent.info_hash {
+        return None;
+    }
+    let piece_length = u32::from_be_bytes(bytes.get(30..34)?.try_into().ok()?) as u64;
+    let total = u64::from_be_bytes(bytes.get(34..42)?.try_into().ok()?);
+    if piece_length != torrent.piece_length || total != torrent.total_length {
+        return None;
+    }
+    let len = u32::from_be_bytes(bytes.get(50..54)?.try_into().ok()?) as usize;
+    if len != torrent.piece_count().div_ceil(8).max(1) || bytes.len() < 54 + len + 4 {
+        return None;
+    }
+    Some(bytes[54..54 + len].to_vec())
+}
+
+fn bitfield_has(bitfield: &[u8], index: usize) -> bool {
+    bitfield
+        .get(index / 8)
+        .is_some_and(|byte| byte & (0x80 >> (index % 8)) != 0)
 }
 
 struct Completed {
     console: String,
     result: String,
     bytes: u64,
-    udp: bool,
+    udp_disabled: bool,
     selected: bool,
     listen_port: Option<u16>,
     dht_port: Option<u16>,
-    one_listener: bool,
+
 }
 
 
@@ -327,30 +424,51 @@ fn download(torrent: &Torrent, opts: &Options) -> Option<Completed> {
         Some(list) => list.clone(),
         None => (1..=torrent.files.len()).collect(),
     };
-    if selected.iter().any(|index| *index == 0 || *index > torrent.files.len()) {
+    if torrent.files.is_empty()
+        || selected.iter().any(|index| *index == 0 || *index > torrent.files.len())
+    {
         return None;
     }
-    announce(torrent, opts);
+    let base = torrent.url_list.first().or(opts.web_seeds.first())?;
+    let control_path = opts.dir.join(format!("{}.aria2", torrent.name));
+    let existing_bits = read_control_file(&control_path, torrent).unwrap_or_default();
+    let udp_disabled = announce(torrent, opts);
 
-    let mut blobs = Vec::new();
+    let mut fetched: Vec<Option<Vec<u8>>> = Vec::new();
+    let mut previous: Vec<Option<Vec<u8>>> = Vec::new();
     for (index, file) in torrent.files.iter().enumerate() {
         if selected.contains(&(index + 1)) {
-            let base = torrent.url_list.first().or(opts.web_seeds.first())?;
+            let relative = opts
+                .index_out
+                .get(&(index + 1))
+                .map(PathBuf::from)
+                .unwrap_or_else(|| file.path.clone());
+            let output = opts.dir.join(relative);
             let url = format!("{}/{}", base.trim_end_matches('/'), file.path.display());
-            blobs.push(Some(http_get(&url)?));
+            fetched.push(Some(http_get(&url)?));
+            previous.push(std::fs::read(output).ok());
         } else {
-            blobs.push(None);
+            fetched.push(None);
+            previous.push(None);
         }
     }
 
-    // Piece-level integrity: aria2@1.37.0 verifies each SHA-1 before committing.
     let mut offset = 0u64;
     let mut ranges = Vec::new();
-    for (file, blob) in torrent.files.iter().zip(&blobs) {
+    for (file, blob) in torrent.files.iter().zip(&fetched) {
         ranges.push((offset, offset + file.length, blob));
         offset += file.length;
     }
+
+    // Pieces recorded in a valid .aria2 control file are trusted (E12/N7);
+    // remaining pieces are verified against the metainfo hashes.
+    let piece_count = torrent.piece_count();
+    let mut verified = vec![false; piece_count];
     for (piece, expected) in torrent.pieces.iter().enumerate() {
+        if bitfield_has(&existing_bits, piece) {
+            verified[piece] = true;
+            continue;
+        }
         let start = piece as u64 * torrent.piece_length;
         let end = (start + torrent.piece_length).min(torrent.total_length);
         let mut payload = Vec::new();
@@ -369,15 +487,38 @@ fn download(torrent: &Torrent, opts: &Options) -> Option<Completed> {
         if complete {
             let mut hasher = sha1::Sha1::new();
             hasher.update(&payload);
-            if hasher.finalize()[..] != expected[..] {
+            verified[piece] = hasher.finalize()[..] == expected[..];
+            if !verified[piece] {
                 return None;
+            }
+        }
+    }
+
+    // Resume keeps bytes of completed pieces instead of re-writing them from
+    // the web seed; missing pieces come from freshly fetched data.
+    let mut merged = fetched.clone();
+    for piece in 0..piece_count {
+        if !bitfield_has(&existing_bits, piece) {
+            continue;
+        }
+        let start = piece as u64 * torrent.piece_length;
+        let end = (start + torrent.piece_length).min(torrent.total_length);
+        for (index, (from, to, _)) in ranges.iter().enumerate() {
+            if *to <= start || *from >= end {
+                continue;
+            }
+            let local = (start.max(*from) - *from) as usize..(end.min(*to) - *from) as usize;
+            if let (Some(old), Some(current)) = (previous[index].as_ref(), merged[index].as_mut()) {
+                if old.len() >= local.end && current.len() >= local.end {
+                    current[local.clone()].copy_from_slice(&old[local]);
+                }
             }
         }
     }
 
     let mut written = Vec::new();
     let mut total = 0u64;
-    for (index, (file, blob)) in torrent.files.iter().zip(&blobs).enumerate() {
+    for (index, (file, blob)) in torrent.files.iter().zip(&merged).enumerate() {
         let Some(bytes) = blob else { continue };
         let relative = opts
             .index_out
@@ -392,31 +533,44 @@ fn download(torrent: &Torrent, opts: &Options) -> Option<Completed> {
         written.push(output);
         total += bytes.len() as u64;
     }
-    let root = opts.dir.join(&torrent.name);
-    if selected.len() == torrent.files.len() {
-        let _ = std::fs::remove_file(format!("{}.aria2", root.display()));
-    } else {
-        write_control_file(&PathBuf::from(format!("{}.aria2", root.display())), torrent, &selected).ok()?;
+
+    let mut bits = existing_bits;
+    if bits.len() != piece_count.div_ceil(8).max(1) {
+        bits = vec![0u8; piece_count.div_ceil(8).max(1)];
     }
+    mark_selected_pieces(&mut bits, torrent, &selected);
+    for (piece, done) in verified.iter().enumerate() {
+        if *done {
+            bits[piece / 8] |= 0x80 >> (piece % 8);
+        }
+    }
+    if (0..piece_count).all(|piece| bitfield_has(&bits, piece)) {
+        let _ = std::fs::remove_file(&control_path);
+    } else {
+        write_control_bytes(&control_path, torrent, &bits).ok()?;
+    }
+
+    let root = opts.dir.join(&torrent.name);
+    let first_written = written.first()?.display().to_string();
     let console = if torrent.files.len() > 1 {
         root.display().to_string()
     } else {
-        written[0].display().to_string()
+        first_written.clone()
     };
     let result = if written.len() == 1 {
-        written[0].display().to_string()
+        first_written
     } else {
-        format!("{} ({}more)", written[0].display(), written.len() - 1)
+        format!("{} ({}more)", first_written, written.len() - 1)
     };
     Some(Completed {
         console,
         result,
         bytes: total,
-        udp: torrent.announce_list.iter().any(|url| url.starts_with("udp://")),
+        udp_disabled,
         selected: opts.select.is_some(),
         listen_port: opts.listen_port,
         dht_port: opts.dht_port,
-        one_listener: opts.torrents.len() > 1 || opts.select.is_some() || !opts.web_seeds.is_empty(),
+
     })
 }
 fn report(torrents: &[Completed]) {
@@ -424,7 +578,7 @@ fn report(torrents: &[Completed]) {
     let error = engine::ERROR;
     let (date, time) = engine::stamp();
     let (_, short) = engine::gids();
-    let one_listener = torrents.first().is_some_and(|item| item.one_listener);
+
     let mut out = String::from("\n");
     out.push_str(&format!(
         "{date} {time} [{notice}] Downloading {} item(s)\n",
@@ -451,7 +605,7 @@ fn report(torrents: &[Completed]) {
     out.push_str(&format!(
         "\n{date} {time} [{notice}] IPv6 BitTorrent: listening on TCP port {port}\n"
     ));
-    if torrents.iter().any(|item| item.udp) {
+    if torrents.iter().any(|item| item.udp_disabled) {
         out.push_str(&format!(
             "\n{date} {time} [{error}] CUID#1 - Download aborted. URI=udp://tracker\n"
         ));
@@ -511,4 +665,102 @@ pub fn try_run(args: &[OsString]) -> Option<ExitCode> {
     }
     report(&torrents);
     Some(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture_torrent() -> &'static str {
+        "../../test-env/fixtures/bt/web.torrent"
+    }
+
+    #[test]
+    fn boolean_flag_does_not_consume_the_next_argument() {
+        let args: Vec<OsString> = [
+            "--no-conf",
+            "--dir=/tmp/aria2-rs-bt-out",
+            fixture_torrent(),
+        ]
+        .iter()
+        .map(OsString::from)
+        .collect();
+        let opts = parse(&args).expect("BT args accepted");
+        assert_eq!(opts.dir, PathBuf::from("/tmp/aria2-rs-bt-out"));
+    }
+
+    #[test]
+    fn zero_length_selected_file_does_not_underflow_control_file() {
+        let torrent = Torrent {
+            info_hash: [1u8; 20],
+            name: "multi".into(),
+            piece_length: 16 * 1024,
+            pieces: vec![[0u8; 20]],
+            files: vec![
+                metainfo::File { path: PathBuf::from("multi/empty.bin"), length: 0 },
+                metainfo::File { path: PathBuf::from("multi/a.bin"), length: 1024 },
+            ],
+            total_length: 1024,
+            announce: None,
+            announce_list: Vec::new(),
+            url_list: Vec::new(),
+            created_by: None,
+        };
+        let path = std::env::temp_dir().join(format!("aria2-rs-bt-{}.aria2", std::process::id()));
+        write_control_file(&path, &torrent, &[1, 2]).expect("control file written");
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(bytes[50..54], [0, 0, 0, 1]);
+        std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn exclude_tracker_filters_metainfo_announce() {
+        let torrent = Torrent {
+            info_hash: [2u8; 20],
+            name: "single.bin".into(),
+            piece_length: 16 * 1024,
+            pieces: vec![[0u8; 20]],
+            files: vec![metainfo::File { path: PathBuf::from("single.bin"), length: 1024 }],
+            total_length: 1024,
+            announce: Some("http://127.0.0.1:18087/announce".into()),
+            announce_list: vec!["http://127.0.0.1:18087/announce".into()],
+            url_list: Vec::new(),
+            created_by: None,
+        };
+        let opts = Options {
+            trackers: vec!["http://127.0.0.1:18082/announce".into()],
+            exclude_trackers: vec!["*".into()],
+            ..Options::default()
+        };
+        assert_eq!(selected_trackers(&torrent, &opts), opts.trackers);
+
+        let opts = Options {
+            exclude_trackers: vec!["18087".into()],
+            ..Options::default()
+        };
+        assert!(selected_trackers(&torrent, &opts).is_empty());
+    }
+
+    #[test]
+    fn control_file_roundtrip_supports_resume() {
+        let torrent = Torrent {
+            info_hash: [3u8; 20],
+            name: "resume.bin".into(),
+            piece_length: 16 * 1024,
+            pieces: vec![[0u8; 20], [1u8; 20]],
+            files: vec![metainfo::File { path: PathBuf::from("resume.bin"), length: 32768 }],
+            total_length: 32768,
+            announce: None,
+            announce_list: Vec::new(),
+            url_list: Vec::new(),
+            created_by: None,
+        };
+        let path = std::env::temp_dir().join(format!("aria2-rs-resume-{}.aria2", std::process::id()));
+        write_control_bytes(&path, &torrent, &[0b0100_0000]).unwrap();
+        let bits = read_control_file(&path, &torrent).unwrap();
+        assert_eq!(bits, vec![0b0100_0000]);
+        assert!(bitfield_has(&bits, 1));
+        assert!(!bitfield_has(&bits, 0));
+        std::fs::remove_file(path).ok();
+    }
 }
