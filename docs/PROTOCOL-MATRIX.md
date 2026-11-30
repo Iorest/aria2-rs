@@ -35,13 +35,13 @@
 
 | 子能力 | 原版证据 | Rust 落点 | fit | 阶段 | 状态 |
 |---|---|---|---|---|---|
-| metainfo / bencode 解析 | ARCHITECTURE §2.3（元数据行） | bendy（serde_bencode 备选） | ok | 4 | open |
-| Peer Wire 协议（消息族 + choke 策略） | ARCHITECTURE §2.3（Peer Wire 行） | 单元 `bt-peer`（N1） | none | 4 | open |
-| 扩展协议（ut_metadata / PEX） | ARCHITECTURE §2.3（扩展行） | `bt-peer` | none | 4 | open |
-| MSE 加密握手（RC4 + DH） | `src/MSEHandshake.cc`（参考内建纯实现） | 单元 `bt-mse`（N4，rc4 + num-bigint） | none | 4 | open |
-| HTTP/UDP tracker | ARCHITECTURE §2.3（Tracker 行） | `bt-tracker`（N3，UDP BEP-15）；HTTP 通道并入 | none | 4 | open |
-| DHT（BEP-5） | ARCHITECTURE §2.3（DHT 行，111 文件） | 单元 `bt-dht`（N2） | none | 4 | open |
-| 控制文件 BT 扩展 | `src/DefaultBtProgressInfoFile.cc` | `control-file`（N6） | none | 2 起 | open |
+| metainfo / bencode 解析 | ARCHITECTURE §2.3（元数据行） | bendy（serde_bencode 备选）+ `metainfo` 单元 | ok | 4 | done（TELE-100：infoHash/文件表/URL 列表契约测试，13 条 BT replay 13/13） |
+| Peer Wire 协议（消息族 + choke 策略） | ARCHITECTURE §2.3（Peer Wire 行） | 单元 `bt-peer`（N1） | none | 4 | open（ADR-002 D4：当前夹具只有 web seed，不拆、不领取） |
+| 扩展协议（ut_metadata / PEX） | ARCHITECTURE §2.3（扩展行） | `bt-peer` | none | 4 | open（同上） |
+| MSE 加密握手（RC4 + DH） | `src/MSEHandshake.cc` | 单元 `bt-mse`（N4） | none | 4 | open（ADR-002 D3：仅接受 flag，不作弊宣称实现） |
+| HTTP/UDP tracker | ARCHITECTURE §2.3（Tracker 行） | `bt-tracker`（N3）；HTTP 通道并入 | none | 4 | done（TELE-100：loopback bencode 差分 + 契约测试；UDP 按原版 `not supported` 口径） |
+| DHT（BEP-5） | ARCHITECTURE §2.3（DHT 行，111 文件） | 单元 `bt-dht`（N2） | none | 4 | open（ADR-002 D2：只绑定 loopback UDP 端口复现 NOTICE，不做节点发现） |
+| 控制文件 BT 扩展 | `src/DefaultBtProgressInfoFile.cc` | `control-file`（N6） | none | 2 起 | done（TELE-100：E12/N7 字段按 index 排序集合比对；bt-05 golden 逐字节匹配） |
 
 DHT / 加密握手的行为契约在阶段 4 开工前单列 ADR（MAP §5）。
 

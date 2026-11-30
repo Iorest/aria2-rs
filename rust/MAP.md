@@ -13,6 +13,7 @@
 | # | 决策 | 状态 |
 |---|---|---|
 | ADR-001 | C++ 无单元级 bridge/record，采用 app replay + 手写契约测试 | Accepted |
+| ADR-002 | DHT（BEP-5）/ MSE 加密握手行为契约与阶段 4 领取边界 | Proposed（待 owner 确认，未确认前不领取 `bt-dht` / `bt-mse`） |
 
 详见 `rust/DECISIONS.md`；新 ADR 追加到该文件并回填本索引。
 
@@ -30,7 +31,7 @@
 | `rpc-xml` | XML-RPC 服务端（aria2 方言） | none | 3 | done（claimed by TELE-99 2026-11-28：10 个 XML-RPC 录制用例全绿，含 `&amp;`/`&lt;`/hex 实体；quick-xml 解析 + aria2 方言序列化） |
 | `bt-peer` | BT 全栈：Peer Wire 消息、choke、PEX、ut_metadata | none | 4 | open |
 | `bt-dht` | DHT（BEP-5） | none | 4 | open |
-| `bt-tracker` | UDP tracker（BEP-15） | none | 4 | open |
+| `bt-tracker` | HTTP/UDP tracker（BEP-15）announce/scrape | none | 4 | done（claimed by TELE-100 2026-11-30：`test-env/bt_local.py` loopback 差分 + 契约测试全绿；HTTP announce/scrape 由前门应答，UDP 按 pinned 原版的 `udp is not supported yet.` 口径处理） |
 | `bt-mse` | MSE 加密握手（rc4 + num-bigint） | none | 4 | open |
 | `metalink` | Metalink 3/4 语义（quick-xml + 摘要组合件） | none | 5 | open |
 
@@ -56,6 +57,7 @@
 **阶段 2 下载核心 wire（2026-11-28，TELE-98）**：前门自己完成 HTTP/HTTPS 单源与多源下载、Range 分段、`-x/-k` 多连接、续传、sha-1 校验、截断中断控制文件；TLS 收敛到 rustls 单后端并走 `--ca-certificate` 真实校验。`app replay` 185/185，**fallback rate = 42.7%（79/185）**。相对首个 wire 再降 8.1 个百分点，相对阶段 1 降 57.3 个百分点。
 
 **阶段 3 RPC wire（2026-11-28，TELE-99）**：新增独立录制根 `rpc-cases/`（28 例：JSON-RPC POST/GET/JSONP/批量/错误码/token + XML-RPC 方言含 `&amp;`/`&lt;`/hex 实体），原版回放 28/28，Rust 前门回放 28/28、fallback=0.0%（0/28）。跨通道合并 fallback = 79/(185+28) = **37.1%**，低于阶段 2 基线 42.7%；CLI 通道仍为 185/185、42.7%（79/185）。WebSocket 通知未纳入本批录制（工具 `--http` 无法表达多帧连接），E17 载荷口径与原版源码存在冲突，待契约裁定后另案处理。
+**阶段 4 BT wire（2026-11-30，TELE-100）**：新增独立录制根 `bt-cases/`（13 条：本地 torrent、magnet、`-j2`、`-T` 混跑、select-file、index-out、seed 条件、tracker 替换、DHT、加密、非法 metainfo、`-S`），原版回放 13/13，Rust 前门回放 13/13、fallback=15.4%（2/13，magnet 元数据发现与非法 metainfo 错误路径仍交原版）。跨通道合并 fallback = (79+0+2)/(185+28+13) = **35.8%**，低于阶段 3 基线 37.1%；BT 正向用例 11/13 由 Rust 前门实际应答。DHT 监听 NOTICE 由绑定 loopback UDP 端口复现，未实现节点发现（`bt-dht` 仍 open，ADR-002）。
 
 ## 4. Claim 规则
 
@@ -69,8 +71,8 @@
 ## 5. 未决问题
 
 - 引擎/底座单元的最终切分与命名（§3.2 暂名行）——阶段 1 `analyze --whole-app` plan 定稿后回填，同时校准 §3.1 是否拆分。
-- `bt-peer` 是否随 plan 再拆（ARCHITECTURE §2.3 规模最大：77 个 `Bt*` + 111 个 `DHT*` 文件）——留到阶段 4 前。
-- DHT/加密握手行为契约（TELE-100 阶段交付物要求单列 ADR）——阶段 4 开工前补。
+- `bt-peer` 不拆（ADR-002 D4）：当前夹具只有 web seed，没有 peer 侧 golden；拆出的空壳单元无法验收，待可控本地 seeder 与 MSE 记录到位再重评。
+- DHT/MSE 行为契约（ADR-002 D2/D3）：本阶段 DHT 用例回落原版，MSE 只接受 flag；`bt-dht` / `bt-mse` 保持 open，owner 确认 ADR 后才可领取。
 
 ## 6. 范围外（不移植、不引入）
 

@@ -13,6 +13,9 @@ fn main() -> ExitCode {
     if let Some(code) = rpc::serve(&argv[1..]) {
         return code;
     }
+    if let Some(code) = units::bt::try_run(&argv[1..]) {
+        return code;
+    }
     if let Some(code) = engine::try_run(&argv[1..]) {
         return code;
     }
