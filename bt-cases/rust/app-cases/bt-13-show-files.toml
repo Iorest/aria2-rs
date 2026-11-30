@@ -1,0 +1,4 @@
+bin.name = "aria2c"
+args = ["-S", "test-env/fixtures/bt/multi-web.torrent"]
+status.code = 0
+fs.sandbox = true

@@ -1,4 +1,36 @@
 {
+  "bt/bad.torrent": {
+    "sha256": "fc4f79428d0f2115f58dda97e2c2db09d3b068fdc7c1904b247d13d01691b1ad",
+    "size": 20
+  },
+  "bt/catalogue.json": {
+    "sha256": "e235641b89243211d24c624ca6e93226df455beafc2f930d0ebfd1f5b35f78cd",
+    "size": 540
+  },
+  "bt/multi-web.torrent": {
+    "sha256": "5b3c7210eee9beec1b787e257049ef1b63c696d3b9a49da4061c18de769880e7",
+    "size": 264
+  },
+  "bt/multi/a.bin": {
+    "sha256": "e11360251d1173650cdcd20f111d8f1ca2e412f572e8b36a4dc067121c1799b8",
+    "size": 32768
+  },
+  "bt/multi/b.bin": {
+    "sha256": "a1f259d4365ed4320c377ce26f5c8c56dcdc9a89e7b641bfd8eabfbbeac86654",
+    "size": 16384
+  },
+  "bt/web-http.torrent": {
+    "sha256": "37a4c3f3c85d786cfc49454459a42cfe3a3f498c94ec914f2b9668d96deb34a6",
+    "size": 330
+  },
+  "bt/web-udp.torrent": {
+    "sha256": "8b5dc105c4ffbe0fec7b21368664e166fb65ec5047ad9a28ca2dc759fd35e57a",
+    "size": 328
+  },
+  "bt/web.torrent": {
+    "sha256": "92509931686f2c67dfd19a8567137e9b3083c5b21551ea5389ad838e8a0d8105",
+    "size": 232
+  },
   "ftp/1kib.bin": {
     "sha256": "785b0751fc2c53dc14a4ce3d800e69ef9ce1009eb327ccf458afe09c242c26c9",
     "size": 1024
@@ -27,8 +59,72 @@
     "sha256": "9ffda00aae34acdb232cb16d4ecc0f9262e66fde06f6f189072edf2a68ed5fed",
     "size": 22020096
   },
+  "http/a.bin": {
+    "sha256": "e11360251d1173650cdcd20f111d8f1ca2e412f572e8b36a4dc067121c1799b8",
+    "size": 32768
+  },
+  "http/b.bin": {
+    "sha256": "a1f259d4365ed4320c377ce26f5c8c56dcdc9a89e7b641bfd8eabfbbeac86654",
+    "size": 16384
+  },
+  "http/bad.torrent": {
+    "sha256": "fc4f79428d0f2115f58dda97e2c2db09d3b068fdc7c1904b247d13d01691b1ad",
+    "size": 20
+  },
   "http/empty.bin": {
     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "size": 0
+  },
+  "http/multi-web.torrent": {
+    "sha256": "5b3c7210eee9beec1b787e257049ef1b63c696d3b9a49da4061c18de769880e7",
+    "size": 264
+  },
+  "http/multi.torrent": {
+    "sha256": "01aa43bdfa5a01316cf3d741ff4eee6ea5e9fd1ad23e30874e6524cae843d289",
+    "size": 324
+  },
+  "http/multi/a.bin": {
+    "sha256": "e11360251d1173650cdcd20f111d8f1ca2e412f572e8b36a4dc067121c1799b8",
+    "size": 32768
+  },
+  "http/multi/b.bin": {
+    "sha256": "a1f259d4365ed4320c377ce26f5c8c56dcdc9a89e7b641bfd8eabfbbeac86654",
+    "size": 16384
+  },
+  "http/single-http.torrent": {
+    "sha256": "9bf63723966fdf6d1c44b21511a790ae4d9a3d27350ee111c2b43f521927bd3c",
+    "size": 292
+  },
+  "http/single.bin": {
+    "sha256": "7daca2095d0438260fa849183dfc67faa459fdf4936e1bc91eec6b281b27e4c2",
+    "size": 65536
+  },
+  "http/single.torrent": {
+    "sha256": "9bf63723966fdf6d1c44b21511a790ae4d9a3d27350ee111c2b43f521927bd3c",
+    "size": 292
+  },
+  "http/udp.torrent": {
+    "sha256": "453c51e630af60ec030a02cacf131c210dd0229415b184444ce4e2865198a55f",
+    "size": 286
+  },
+  "http/url.bin": {
+    "sha256": "7daca2095d0438260fa849183dfc67faa459fdf4936e1bc91eec6b281b27e4c2",
+    "size": 65536
+  },
+  "http/url.torrent": {
+    "sha256": "dcdaf25dafc6ff97cd46b0e59f6a6691d896755578ce52621f16e39a677297d5",
+    "size": 333
+  },
+  "http/web-http.torrent": {
+    "sha256": "37a4c3f3c85d786cfc49454459a42cfe3a3f498c94ec914f2b9668d96deb34a6",
+    "size": 330
+  },
+  "http/web-udp.torrent": {
+    "sha256": "8b5dc105c4ffbe0fec7b21368664e166fb65ec5047ad9a28ca2dc759fd35e57a",
+    "size": 328
+  },
+  "http/web.torrent": {
+    "sha256": "92509931686f2c67dfd19a8567137e9b3083c5b21551ea5389ad838e8a0d8105",
+    "size": 232
   }
 }

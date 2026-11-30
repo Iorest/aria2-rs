@@ -1,0 +1,4 @@
+bin.name = "aria2c"
+args = ["--enable-dht=true", "--dht-entry-point=127.0.0.1:18086", "--dht-listen-port=16881", "test-env/fixtures/bt/web.torrent"]
+status.code = 0
+fs.sandbox = true

@@ -43,6 +43,7 @@ start() {
     # Caddy unavailable: equivalent Range-capable loopback server (docs/TEST-ENV.md §3).
     start_one web "$HTTPS_PORT" python3 test-env/httpserver.py
   fi
+  start_one bt_local "$BT_HTTP_TRACKER_PORT" python3 test-env/bt_local.py
   start_one ftpd "$FTP_PORT" env FTP_USER="$FTP_USER" FTP_PASS="$FTP_PASS" FTP_PORT="$FTP_PORT" python3 test-env/ftpd.py
   for i in $(seq 1 40); do
     is_listening "$FTP_PORT" && break
@@ -61,11 +62,12 @@ start() {
     sleep 0.25
   done
   echo "servers started"
+  wait_http "http://127.0.0.1:${BT_HTTP_TRACKER_PORT}/scrape?info_hash=0000000000000000000000000000000000000000"
 }
 
 stop() {
   local name
-  for name in caddy trunc web ftpd; do
+  for name in caddy trunc web ftpd bt_local; do
     if [[ -f "$(pid_file "$name")" ]]; then
       kill "$(cat "$(pid_file "$name")")" 2>/dev/null || true
       rm -f "$(pid_file "$name")"
@@ -76,7 +78,7 @@ stop() {
 
 check() {
   local port line
-  local ports="$HTTP_PORT $HTTPS_PORT $FTP_PORT"
+  local ports="$HTTP_PORT $HTTPS_PORT $FTP_PORT $BT_HTTP_TRACKER_PORT $BT_PEER_PORT"
   if command -v caddy >/dev/null 2>&1; then ports="$ports $TRUNC_PORT"; fi
   for port in $ports; do
     line=$(lsof -nP -iTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)
@@ -89,12 +91,16 @@ check() {
   curl -fsS --max-time 3 "http://127.0.0.1:${HTTP_PORT}/1kib.bin" -o /dev/null
   curl -fsS --max-time 3 --cacert test-env/certs/ca.crt \
     "https://127.0.0.1:${HTTPS_PORT}/1kib.bin" -o /dev/null
-  FTP_USER="$FTP_USER" FTP_PASS="$FTP_PASS" FTP_PORT="$FTP_PORT" python3 - <<'PY'
+  curl -fsS --max-time 3 "http://127.0.0.1:${BT_HTTP_TRACKER_PORT}/scrape?info_hash=0000000000000000000000000000000000000000" -o /dev/null
+  line=$(lsof -nP -iUDP:"$BT_UDP_TRACKER_PORT" 2>/dev/null || true)
+  [[ -n "$line" ]] || { echo "FAIL: UDP tracker not listening" >&2; return 1; }
+FTP_USER="$FTP_USER" FTP_PASS="$FTP_PASS" FTP_PORT="$FTP_PORT" python3 - <<'PY'
 import ftplib, io, os
 
 with ftplib.FTP() as ftp:
     ftp.connect("127.0.0.1", int(os.environ["FTP_PORT"]), timeout=5)
     ftp.login(os.environ["FTP_USER"], os.environ["FTP_PASS"])
+
     ftp.voidcmd("TYPE I")
     assert ftp.size("1kib.bin") == 1024
     # CWD into the secret subdirectory used by man-14; pyftpdlib needs 'e'.

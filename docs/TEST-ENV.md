@@ -43,7 +43,8 @@ aria2-rs/
 │   └── run/                   # gitignore：服务器日志等运行残留
 ├── cases/                     # app record --inputs JSONL（入 git；不含凭据）
 ├── downloads/                 # gitignore：--fresh 快照模板（.gitkeep 占位）
-└── rust/app-cases/            # app record 产出（trycmd 文件），入 git
+├── rust/app-cases/            # app record 产出（trycmd 文件），入 git
+└── bt-cases/                  # 阶段 4：13 条 BT app replay 录制根（入 git）
 ```
 
 隔离规则：
@@ -62,6 +63,9 @@ aria2-rs/
 | FTP | 1821 | 127.0.0.1 | fixtures/ftp | 禁匿名，合成凭据（§7），被动模式，只读 |
 | HTTP 截断 | 18080/18443（`/trunc/*` 代理到 18081） | 127.0.0.1 | fixtures/http | `200` + 全长 `Content-Length`，发 N 字节后断开；cus-08 中断落 `.aria2`（RECORD-CASES §7-1） |
 | FTPS | 1822 | 127.0.0.1 | fixtures/ftp | 阶段 6 启用（显式 TLS，同一证书） |
+| BT HTTP tracker | 18082 | 127.0.0.1 | `test-env/bt_local.py` | `/announce`、`/scrape` 返回 bencode；只回答 loopback，peers 为空（无公网 peer）|
+| BT UDP tracker | 18083 | 127.0.0.1 | `test-env/bt_local.py` | BEP-15 connect/announce/scrape；pinned 原版本机对 `udp:` URI 报 `udp is not supported yet.`，按 E1/E5 原样录制 |
+| BT peer（备用） | 18085 | 127.0.0.1 | `test-env/bt_local.py` | 只读 peer-wire seeder；当前用例走 `url-list` web seed，未领取 `bt-peer` |
 
 - HTTP/HTTPS 用 **Caddy** `file_server`（底层 `http.ServeContent`，原生支持 206 / If-Range），定义在 `test-env/Caddyfile`：
 
@@ -113,7 +117,7 @@ python3 test-env/gen_certs.py   # 写 test-env/certs/{ca,server}.{crt,key}
 
 - `manifest.json` 记录 `{"文件名": {"size", "sha256"}}`，**入 git**；`setup.sh` 每次重新生成并执行 `git diff --exit-code test-env/manifest.json` —— 确定性闸门，夹具漂移即失败。
 - 夹具本体不进 git（生成物），经 `--fresh` 快照进每个 case（§2.3）。
-- 阶段扩展点：RPC（阶段 3）复用 HTTP 端口（aria2c `--enable-rpc` 起 loopback 服务端，按工具语义用 `--http` 录制）；BT（阶段 4）增本地 tracker 与自制 metainfo；Metalink（阶段 5）增自制 XML。均遵循 §1.2「只用副本」原则，各阶段 ADR（`rust/DECISIONS.md`，TELE-91 起）产出后回填本节链接。**阶段 3 已落地**：`rpc-cases/` 独立录制根，服务端只绑 127.0.0.1，合成 token `local-rpc-test-only` 仅用于 loopback；CI 原版构建启用 expat 以保证 `/rpc` 端点存在（aria2@1.37.0 configure.ac:623-633）。
+阶段扩展点：RPC（阶段 3）复用 HTTP 端口；BT（阶段 4）`test-env/gen_bt_fixtures.py` 自制 `test-env/fixtures/bt/*.torrent`（bencode 确定性、infoHash 入 `catalogue.json`，可复现），trackers/peer 只绑 127.0.0.1（§3），**不接公网 tracker/DHT**；Metalink（阶段 5）增自制 XML。均遵循 §1.2「只用副本」。阶段 4 落点：`cases/bt.jsonl` → `bt-cases/rust/app-cases/`，13 条原版回放 13/13（G1）。ADR-002 未获 owner 确认前不领取 `bt-dht` / `bt-mse`。
 
 ## 6. 网络边界与强制手段（验收项 2 之一）
 
@@ -130,12 +134,12 @@ python3 test-env/gen_certs.py   # 写 test-env/certs/{ca,server}.{crt,key}
 3. **用例白名单防线**：cases 与录制品只允许 loopback URI；CI/评审闸门（并入 TELE-96 的 replay-report 流程）：
 
    ```sh
-   grep -rnE '(https?|ftp)://' rust/app-cases cases \
+   grep -rnE '(https?|ftp)://' rust/app-cases rpc-cases/rust/app-cases bt-cases cases \
      | grep -vE '127\.0\.0\.1|localhost' \
      && echo 'FAIL: non-loopback URI' && exit 1 || true
    ```
 
-DHT/PEX：阶段 1–3 不传任何 DHT/BT 参数（aria2 默认关闭）；阶段 4 启用本地 tracker 时另立 ADR，并纳入防线 1/3。
+DHT/PEX：阶段 1–3 不传任何 DHT/BT 参数；阶段 4 公共参数带 `--enable-dht=false`，唯一 DHT 用例 `bt-10-dht` 显式用 `--enable-dht=true --dht-entry-point=127.0.0.1:18086 --dht-listen-port=16881`，前门只绑定该 loopback UDP 端口并复现监听 NOTICE（ADR-002 D2），不访问任何 bootstrap 节点。
 
 ## 7. 凭据边界（验收项 2 之一）
 

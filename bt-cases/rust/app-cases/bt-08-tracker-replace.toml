@@ -1,0 +1,4 @@
+bin.name = "aria2c"
+args = ["--bt-exclude-tracker=*", "--bt-tracker=http://127.0.0.1:18082/announce", "test-env/fixtures/bt/web-http.torrent"]
+status.code = 0
+fs.sandbox = true

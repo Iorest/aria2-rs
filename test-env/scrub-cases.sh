@@ -6,11 +6,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-find rust/app-cases -type f \( -name '*.key' -o -name '*.pem' \) -print -delete
+find rust/app-cases rpc-cases/rust/app-cases bt-cases/rust/app-cases -type f \( -name '*.key' -o -name '*.pem' \) -print -delete
 
-if grep -rnE 'creds\.json|BEGIN [A-Z ]*PRIVATE KEY' rust/app-cases cases; then
+if grep -rnE 'creds\.json|BEGIN [A-Z ]*PRIVATE KEY' rust/app-cases rpc-cases/rust/app-cases bt-cases/rust/app-cases cases; then
   echo 'FAIL: private key or credential reference in cases' >&2
   exit 1
 fi
-
-echo 'scrub PASS: no private keys in rust/app-cases'
+echo 'scrub PASS: no private keys in app-cases roots'

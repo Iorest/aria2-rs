@@ -1,0 +1,26 @@
+
+[..] [..] [[1;32mNOTICE[0m] Downloading 1 item(s)
+
+[..] [..] [[1;32mNOTICE[0m] For BitTorrent Magnet URI, enabling DHT is strongly recommended. See --enable-dht option.
+
+[..] [..] [[1;32mNOTICE[0m] IPv4 BitTorrent: listening on TCP port [..]
+
+[..] [..] [[1;32mNOTICE[0m] IPv6 BitTorrent: listening on TCP port [..]
+[#[..] 0B/0B CN:0 SD:0 DL:0B]
+[#[..] 0B/0B CN:0 SD:0 DL:0B]
+
+[..] [..] [[1;32mNOTICE[0m] GID#[..] Stop downloading torrent due to --bt-stop-timeout option.
+
+[..] [..] [[1;32mNOTICE[0m] Download GID#[..] not complete: [METADATA]single.bin
+
+
+Download Results:
+gid   |stat|avg speed  |path/URI
+======+====+===========+=======================================================
+[..]|INPR|[..]|[MEMORY][METADATA]single.bin
+
+Status Legend:
+(INPR):download in-progress.
+
+aria2 will resume download if the transfer is restarted.
+If there are any errors, then see the log file. See '-l' option in help/man page for details.
