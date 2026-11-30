@@ -462,15 +462,24 @@ fn new_gid(state: &Mutex<RpcState>) -> String {
         .collect()
 }
 
+/// Join `dir` and a file name the way aria2's `util::applyDir` does: an empty
+/// dir resolves to `./`, otherwise the two are concatenated verbatim.
+fn join_dir(dir: &str, name: &str) -> String {
+    if dir.is_empty() {
+        format!("./{name}")
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
 /// Output path aria2 would use for a URI in `dir` (EQUIVALENCE E9).
-/// `out` is joined under `dir` verbatim, including a leading slash.
 fn output_path(uri: &str, dir: &str, out: Option<&str>) -> String {
     if let Some(out) = out {
-        return format!("{}/{}", dir.trim_end_matches('/'), out);
+        return join_dir(dir, out);
     }
     let tail = uri.split(['?', '#']).next().unwrap_or(uri);
     match tail.rsplit('/').next() {
-        Some(name) if !name.is_empty() => format!("{}/{}", dir.trim_end_matches('/'), name),
+        Some(name) if !name.is_empty() => join_dir(dir, name),
         _ => dir.to_owned(),
     }
 }
@@ -785,6 +794,9 @@ async fn execute(state: &AppState, method: &str, params: Vec<Value>) -> Result<V
                 .and_then(Value::as_object)
                 .and_then(|options| options.get("out"))
                 .and_then(Value::as_str)
+                // aria2@1.37.0 src/Option.cc:94-102 treats "" as blank, and
+                // src/download_helper.cc:139-141 ignores a blank PREF_OUT.
+                .filter(|value| !value.is_empty())
                 .map(str::to_owned);
             let gid = new_gid(&state.inner);
             let output = output_path(first, &dir, out.as_deref());
@@ -1882,6 +1894,70 @@ mod tests {
         assert_eq!(active["files"][0]["path"], json!(format!("{dir}/t.bin")));
         release_tx.send(()).expect("release");
         wait_for_status(&state, &gid, "complete").await;
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn output_path_matches_aria2_dir_join() {
+        assert_eq!(
+            output_path("http://127.0.0.1/1kib.bin", "", Some("t.bin")),
+            "./t.bin"
+        );
+        assert_eq!(
+            output_path("http://127.0.0.1/1kib.bin", "downloads/", Some("t.bin")),
+            "downloads//t.bin"
+        );
+        assert_eq!(
+            output_path("http://127.0.0.1/1kib.bin", "", None),
+            "./1kib.bin"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn blank_out_option_falls_back_to_uri_tail() {
+        let dir = temp_dir("blank-out");
+        let port = spawn_http(|_| http_wire("200 OK", 1024, "", &vec![0x41; 1024]));
+        let state = state(dir.clone());
+        let gid = execute(
+            &state,
+            "aria2.addUri",
+            vec![
+                json!([format!("http://127.0.0.1:{port}/1kib.bin")]),
+                json!({ "out": "", "dir": dir }),
+            ],
+        )
+        .await
+        .expect("addUri")
+        .as_str()
+        .expect("gid")
+        .to_owned();
+        let done = wait_for_status(&state, &gid, "complete").await;
+        assert_eq!(done["files"][0]["path"], json!(format!("{dir}/1kib.bin")));
+        assert!(std::fs::metadata(format!("{dir}/1kib.bin")).is_ok());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn out_option_overrides_uri_without_a_tail() {
+        let dir = temp_dir("out-empty-tail");
+        let port = spawn_http(|_| http_wire("200 OK", 1024, "", &vec![0x41; 1024]));
+        let state = state(dir.clone());
+        let gid = execute(
+            &state,
+            "aria2.addUri",
+            vec![
+                json!([format!("http://127.0.0.1:{port}/")]),
+                json!({ "out": "t.bin" }),
+            ],
+        )
+        .await
+        .expect("addUri")
+        .as_str()
+        .expect("gid")
+        .to_owned();
+        let done = wait_for_status(&state, &gid, "complete").await;
+        assert_eq!(done["files"][0]["path"], json!(format!("{dir}/t.bin")));
+        assert!(std::fs::metadata(format!("{dir}/t.bin")).is_ok());
         std::fs::remove_dir_all(&dir).ok();
     }
 }

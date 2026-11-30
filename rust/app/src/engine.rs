@@ -223,19 +223,23 @@ fn authority_and_path(uri: &str) -> Option<(&str, u16, &str)> {
 
 fn target_for(uri: &str, opts: &Options) -> Option<Target> {
     let (_, _, path) = authority_and_path(uri)?;
-    let name = path
-        .split(['?', '#'])
-        .next()?
-        .trim_end_matches('/')
-        .rsplit('/')
-        .next()?;
-    if name.is_empty() {
-        return None;
-    }
-    let name = opts.out.as_deref().unwrap_or(name);
+    let name = match opts.out.as_deref() {
+        // aria2@1.37.0 src/download_helper.cc:139-141 uses `out` before
+        // looking at the URI path, so an empty tail is not an obstacle.
+        Some(out) => out,
+        None => {
+            let tail = path.split(['?', '#']).next()?;
+            let name = tail.trim_end_matches('/').rsplit('/').next()?;
+            if name.is_empty() {
+                return None;
+            }
+            name
+        }
+    };
+    let dir = if opts.dir.is_empty() { "." } else { &opts.dir };
     Some(Target {
         uri: uri.to_owned(),
-        path: format!("{}/{}", opts.dir, name),
+        path: format!("{dir}/{name}"),
     })
 }
 
@@ -1131,5 +1135,26 @@ mod tests {
         assert_eq!(completed_bitfield(1), "80");
         assert_eq!(completed_bitfield(8), "ff");
         assert_eq!(completed_bitfield(21), "fffff8");
+    }
+
+    #[test]
+    fn target_for_applies_out_before_the_uri_tail_check() {
+        let opts = Options {
+            dir: "downloads".to_owned(),
+            out: Some("t.bin".to_owned()),
+            ..Options::default()
+        };
+        let target = target_for("http://127.0.0.1/", &opts).expect("out supplies the name");
+        assert_eq!(target.path, "downloads/t.bin");
+    }
+
+    #[test]
+    fn target_for_empty_dir_resolves_to_dot() {
+        let opts = Options {
+            out: Some("t.bin".to_owned()),
+            ..Options::default()
+        };
+        let target = target_for("http://127.0.0.1/1kib.bin", &opts).expect("target");
+        assert_eq!(target.path, "./t.bin");
     }
 }
