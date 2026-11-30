@@ -141,6 +141,8 @@ python3 test-env/gen_certs.py   # 写 test-env/certs/{ca,server}.{crt,key}
 
 DHT/PEX：阶段 1–3 不传任何 DHT/BT 参数；阶段 4 公共参数带 `--enable-dht=false`，唯一 DHT 用例 `bt-10-dht` 显式用 `--enable-dht=true --dht-entry-point=127.0.0.1:18086 --dht-listen-port=16881`，前门只绑定该 loopback UDP 端口并复现监听 NOTICE（ADR-002 D2），不访问任何 bootstrap 节点。
 
+`test-env/setup.sh` 在沙箱 HOME 写入固定的 56 字节空 DHT 路由表（v3 header、零节点），避免 Linux CI 因缺 `dht.dat` 多出 `Failed to load DHT routing table` 错误行；原版/前门在同一 HOME 下比对。
+
 ## 7. 凭据边界（验收项 2 之一）
 
 - **固定合成常量入 git**：`test-env/ports.env` 记录 `FTP_USER` / `FTP_PASS` 两个测试专用值（仅 loopback、无真实数据）。这是 TELE-96 §7-2 解法 A，经 owner 2026-11-27 评论「同意 §7 解法 A」批准；`args` 是字面量，`$VAR` 不会展开，因此凭据随 `cases/stage1.jsonl` 明文写入。FTPS（阶段 6）沿用同一常量。

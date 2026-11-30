@@ -9,6 +9,20 @@ cd "$ROOT"
 mkdir -p test-env/certs test-env/fixtures/http test-env/fixtures/ftp/secret \
          test-env/home test-env/run downloads
 
+# --- Deterministic empty DHT routing table so the DHT case has no platform-
+# specific "failed to load dht.dat" noise (aria2@1.37.0 header v3, zero nodes). ---
+mkdir -p test-env/home/.cache/aria2
+python3 - <<'PY'
+from pathlib import Path
+
+table = bytearray(56)
+table[0] = 0xA1
+table[1] = 0xA2
+table[2] = 0x02
+table[7] = 0x03
+Path("test-env/home/.cache/aria2/dht.dat").write_bytes(bytes(table))
+PY
+
 # --- Deterministic certificates: identical bytes on every fresh checkout. ---
 python3 test-env/gen_certs.py
 
