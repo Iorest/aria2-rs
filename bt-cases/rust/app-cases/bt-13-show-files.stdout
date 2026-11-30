@@ -1,0 +1,22 @@
+>>> Printing the contents of file 'test-env/fixtures/bt/multi-web.torrent'...
+*** BitTorrent File Information ***
+Created By: aria2-rs test fixture
+Mode: multi
+Announce:
+Info Hash: 41148e6348d80bfcd9bf9c1191a112c9be698c7c
+Piece Length: 16KiB
+The Number of Pieces: 3
+Total Length: 48KiB (49,152)
+URL List:
+ http://127.0.0.1:18080/
+Name: multi
+Magnet URI: magnet:?xt=urn:btih:41148E6348D80BFCD9BF9C1191A112C9BE698C7C&dn=multi
+Files:
+idx|path/length
+===+===========================================================================
+  1|./multi/a.bin
+   |32KiB (32,768)
+---+---------------------------------------------------------------------------
+  2|./multi/b.bin
+   |16KiB (16,384)
+---+---------------------------------------------------------------------------

@@ -1,0 +1,51 @@
+{
+  "schema": "rust-anything/app-cases@1",
+  "name": "aria2c",
+  "run": [
+    "test-env/replay-home.sh",
+    "env/aria2-1.37.0/bin/aria2c",
+    "--no-conf",
+    "--dir=downloads",
+    "--allow-overwrite=true",
+    "--auto-file-renaming=false",
+    "--all-proxy=http://127.0.0.1:9",
+    "--no-proxy=127.0.0.1,localhost",
+    "--max-tries=1",
+    "--retry-wait=0",
+    "--ca-certificate=test-env/certs/ca.crt",
+    "--enable-dht=false",
+    "--seed-time=0",
+    "--summary-interval=0",
+    "--console-log-level=notice"
+  ],
+  "normalize": [
+    "timestamps"
+  ],
+  "normalizers": {
+    "argv0": "(?m)^[^\\n]*aria2c: unrecognized option [`\\x27]",
+    "date": "\\b\\d{2}/\\d{2}\\b",
+    "speed": "\\s+(?:n/a|[0-9]+(?:\\.[0-9]+)?[KMGTP]?i?B/s)",
+    "src-line": "\\[[A-Za-z0-9_.-]+\\.cc:\\d+\\]"
+  },
+  "timeout_secs": 45,
+  "fresh": [
+    "test-env/fixtures",
+    "test-env/certs",
+    "downloads"
+  ],
+  "recorded": [
+    "bt-01-local-torrent",
+    "bt-02-magnet",
+    "bt-03-two-torrents-j2",
+    "bt-04-torrent-and-http",
+    "bt-05-select-file",
+    "bt-06-index-out",
+    "bt-07-seed-conditions",
+    "bt-08-tracker-replace",
+    "bt-09-udp-tracker",
+    "bt-10-dht",
+    "bt-11-crypto",
+    "bt-12-bad-metainfo",
+    "bt-13-show-files"
+  ]
+}
