@@ -1,4 +1,4 @@
 bin.name = "aria2c"
-args = ["--select-file=2", "test-env/fixtures/bt/multi-web.torrent"]
+args = ["--listen-port=17005", "--select-file=2", "test-env/fixtures/bt/multi-web.torrent"]
 status.code = 0
 fs.sandbox = true
