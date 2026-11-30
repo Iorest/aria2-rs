@@ -138,6 +138,8 @@ fn parse(args: &[OsString]) -> Option<Options> {
                 let boolean_flag = matches!(
                     name,
                     "--no-conf"
+                        | "--allow-overwrite"
+                        | "--auto-file-renaming"
                         | "--bt-require-crypto"
                         | "--bt-save-metadata"
                         | "--bt-seed-unverified"
@@ -292,12 +294,17 @@ fn selected_trackers(torrent: &Torrent, opts: &Options) -> Vec<String> {
                     !opts
                         .exclude_trackers
                         .iter()
-                        .any(|pattern| url.contains(pattern))
+                        .any(|pattern| pattern == "*" || url.as_str() == pattern)
                 })
                 .cloned(),
         );
     }
     out
+}
+
+fn udp_tracker_addr(url: &str) -> &str {
+    let rest = url.strip_prefix("udp://").unwrap_or(url);
+    rest.split('/').next().unwrap_or(rest)
 }
 
 fn announce(torrent: &Torrent, opts: &Options) -> bool {
@@ -317,7 +324,7 @@ fn announce(torrent: &Torrent, opts: &Options) -> bool {
             let _ = tracker::http_announce(&url, &req, Duration::from_millis(500));
             let _ = tracker::http_scrape(&url, &torrent.info_hash, Duration::from_millis(500));
         } else if url.starts_with("udp://") {
-            let addr = url.strip_prefix("udp://").unwrap_or(&url);
+            let addr = udp_tracker_addr(&url);
             if opts.dht_enabled {
                 let _ = tracker::udp_announce(addr, &req, Duration::from_millis(500));
                 let _ = tracker::udp_scrape(addr, &torrent.info_hash, Duration::from_millis(500));
@@ -735,7 +742,7 @@ mod tests {
         assert_eq!(selected_trackers(&torrent, &opts), opts.trackers);
 
         let opts = Options {
-            exclude_trackers: vec!["18087".into()],
+            exclude_trackers: vec!["http://127.0.0.1:18087/announce".into()],
             ..Options::default()
         };
         assert!(selected_trackers(&torrent, &opts).is_empty());
@@ -762,5 +769,29 @@ mod tests {
         assert!(bitfield_has(&bits, 1));
         assert!(!bitfield_has(&bits, 0));
         std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn bare_boolean_flags_do_not_consume_dir() {
+        let args: Vec<OsString> = [
+            "--no-conf",
+            "--allow-overwrite",
+
+            "--dir=/tmp/aria2-rs-bt-out",
+            fixture_torrent(),
+        ]
+        .iter()
+        .map(OsString::from)
+        .collect();
+        let opts = parse(&args).expect("BT args accepted");
+        assert_eq!(opts.dir, PathBuf::from("/tmp/aria2-rs-bt-out"));
+    }
+
+    #[test]
+    fn udp_tracker_address_drops_the_announce_path() {
+        assert_eq!(
+            udp_tracker_addr("udp://127.0.0.1:18083/announce"),
+            "127.0.0.1:18083"
+        );
     }
 }

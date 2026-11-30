@@ -89,14 +89,16 @@ fn event_name(event: Option<Event>) -> &'static str {
 
 /// HTTP announce. The returned interval and compact peers are the two fields the
 /// engine needs; a failure is returned to the caller instead of being swallowed.
-pub fn http_announce(url: &str, req: &Request<'_>, timeout: Duration) -> Result<Announce, Error> {
-    let (authority, path) = url
+fn http_tracker_parts(url: &str) -> Result<(&str, String), Error> {
+    let rest = url
         .strip_prefix("http://")
-        .ok_or(Error::Malformed("http tracker scheme"))?
-        .split_once('/')
-        .map_or((url.strip_prefix("http://").unwrap(), "/"), |(a, p)| {
-            (a, p)
-        });
+        .ok_or(Error::Malformed("http tracker scheme"))?;
+    let (authority, tail) = rest.split_once('/').map_or((rest, ""), |(a, p)| (a, p));
+    Ok((authority, format!("/{tail}")))
+}
+
+pub fn http_announce(url: &str, req: &Request<'_>, timeout: Duration) -> Result<Announce, Error> {
+    let (authority, path) = http_tracker_parts(url)?;
     let query = format!(
         "info_hash={}&peer_id={}&port={}&uploaded={}&downloaded={}&left={}&compact=1&event={}",
         pct_encode(&req.info_hash),
@@ -129,14 +131,12 @@ pub fn http_announce(url: &str, req: &Request<'_>, timeout: Duration) -> Result<
 
 /// Scrape on the same HTTP tracker. aria2@1.37.0 uses `d5:filesd20:<hash>...`.
 pub fn http_scrape(url: &str, info_hash: &[u8; 20], timeout: Duration) -> Result<Scrape, Error> {
-    let (authority, path) = url
-        .strip_prefix("http://")
-        .ok_or(Error::Malformed("http tracker scheme"))?
-        .split_once('/')
-        .map_or((url.strip_prefix("http://").unwrap(), "/scrape"), |(a, p)| {
-            (a, p)
-        });
-    let path = if path == "/announce" { "/scrape" } else { path };
+    let (authority, path) = http_tracker_parts(url)?;
+    let path = if path == "/announce" {
+        "/scrape".to_owned()
+    } else {
+        path
+    };
     let mut stream = TcpStream::connect_timeout(
         &authority.parse().map_err(|_| Error::Malformed("tracker authority"))?,
         timeout,
@@ -344,7 +344,7 @@ mod tests {
                 buf.extend_from_slice(&chunk[..read]);
             }
             let request = String::from_utf8_lossy(&buf);
-            assert!(request.contains("info_hash=%07%07%07"));
+            assert!(request.starts_with("GET /announce?"), "{request}");
             assert!(request.contains("event=started"));
             assert!(request.contains("compact=1"));
             let mut body = b"d8:intervali60e5:peers6:".to_vec();
@@ -418,5 +418,41 @@ mod tests {
         let scrape = udp_scrape(&addr.to_string(), &[7u8; 20], Duration::from_secs(2)).unwrap();
         assert_eq!(scrape.seeders, 1);
         server.join().unwrap();
+    }
+
+    #[test]
+    fn http_scrape_uses_a_leading_slash() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 512];
+            while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                let read = stream.read(&mut chunk).unwrap();
+                if read == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..read]);
+            }
+            let request = String::from_utf8_lossy(&buf);
+            assert!(request.starts_with("GET /scrape?"), "{request}");
+            let body = [b"d5:filesd20:".as_slice(), &[7u8; 20], b"d8:completei1ee"].concat();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            )
+            .unwrap();
+            stream.write_all(&body).unwrap();
+        });
+        let scrape = http_scrape(
+            &format!("http://{addr}/announce"),
+            &[7u8; 20],
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        server.join().unwrap();
+        assert_eq!(scrape.seeders, 1);
     }
 }

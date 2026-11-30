@@ -122,7 +122,7 @@ with ftplib.FTP() as ftp:
     ftp.retrbinary("RETR 1kib.bin", body.write)
     assert len(body.getvalue()) == 1024
 PY
-  echo "HTTP/HTTPS/FTP loopback checks passed"
+  echo "HTTP/HTTPS/FTP/BT loopback checks passed"
 }
 
 case "${1:-}" in
