@@ -63,7 +63,9 @@ TELE-96（0.8）交付物。阶段 1 任务（TELE-97）可直接引用 §3 与 
 ### 3.3 延后来源（不进首轮，各阶段任务引用本节回填）
 
 - **RPC（阶段 3，TELE-99 已回填；TELE-115 补错误路径）**：手册 §EXAMPLE › RPC（SSL/TLS）与 OPTIONS 里 `aria2.addUri`/`tellStatus`/`system.listMethods` 等的 JSON-RPC/XML-RPC 示例；录制形态 `app record --http`，端口按 TEST-ENV §5 阶段扩展点。实测 30 例落在 `rpc-cases/rust/app-cases/http/`（独立于 185 条 CLI 用例，因 4.2.0 每个录制根只有一个 `config.http` 开关），输入清单 `cases/rpc.jsonl`，原版 30/30、前门 30/30、fallback=0.0%。其中 `zz-404-*` 两条为 TELE-115 补的 404 下载错误路径录制（addUri 404 + getGlobalStat 停止计数），与既有 `json-parse-error`/`xml-malformed` 等错误用例共同供 G5 断言。
-- **BitTorrent（阶段 4）**：§EXAMPLE › BitTorrent Download 全部（本地 torrent、magnet、-j2、-T 混跑、select-file、index-out、seed 条件、tracker 替换、DHT、加密）。夹具自制 metainfo + 本地 tracker。
+- **BitTorrent（阶段 4，已回填）**：手册 §EXAMPLE › BitTorrent Download 全部改编为 `cases/bt.jsonl` 13 条，录制根 `bt-cases/`（不与 CLI 185 / RPC 30 混根，避免 fallback 分母污染）。自制 metainfo（`url-list` 指向 loopback HTTP 服务器）、本地 HTTP/UDP tracker（`test-env/bt_local.py`，只绑 127.0.0.1），覆盖本地 torrent、magnet、`-j2`、`-T` 混跑、select-file、index-out、seed 条件、tracker 替换、DHT、加密、非法 metainfo 与 `-S`。原版 13/13（G1），前门回放与 fallback 记入 `bt-cases/rust/app-cases/replay-report.md`；`bt-dht`/`bt-mse` 的领取边界见 ADR-002。
+
+BT 用例逐条带唯一 `--listen-port=17001..17013`：CI 的 13 例并行回放会争用 aria2 默认 6881–6999 端口，首轮 Linux replay 因 `failed to bind TCP port` 红了 2 例；固定端口后原版/前门均 13/13。完成时的 `SEED` 进度行按 N3/N9 用 `[..]` + `...` 归一，吸收平台间是否打印该行的差异（macOS 录制有、Linux 首轮缺）。
 - **Metalink（阶段 5）**：§EXAMPLE › Metalink Download 全部 + `-V` 修复（Throttle 示例顺带）。夹具自制 XML。
 - **代理示例**（Using a proxy 两组）：与 TEST-ENV §6 死代理防线直接冲突，**永不录制**；代理失败语义已由公共参数在每条用例中体现。
 

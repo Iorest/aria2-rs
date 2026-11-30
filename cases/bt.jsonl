@@ -1,0 +1,13 @@
+{"name":"bt-01-local-torrent","args":["--listen-port=17001","test-env/fixtures/bt/web.torrent"]}
+{"name":"bt-02-magnet","args":["--listen-port=17002","--bt-stop-timeout=2","magnet:?xt=urn:btih:70F103F0B7FB98B2E9FEF928AD9BACA76586447D&dn=single.bin&tr=http%3A%2F%2F127.0.0.1%3A18082%2Fannounce"]}
+{"name":"bt-03-two-torrents-j2","args":["--listen-port=17003","-j2","test-env/fixtures/bt/web.torrent","test-env/fixtures/bt/multi-web.torrent"]}
+{"name":"bt-04-torrent-and-http","args":["--listen-port=17004","-Ttest-env/fixtures/bt/web.torrent","http://127.0.0.1:18080/single.bin"]}
+{"name":"bt-05-select-file","args":["--listen-port=17005","--select-file=2","test-env/fixtures/bt/multi-web.torrent"]}
+{"name":"bt-06-index-out","args":["--listen-port=17006","--index-out=1=single-renamed.bin","test-env/fixtures/bt/web.torrent"]}
+{"name":"bt-07-seed-conditions","args":["--listen-port=17007","--seed-ratio=1.0","test-env/fixtures/bt/web.torrent"]}
+{"name":"bt-08-tracker-replace","args":["--listen-port=17008","--bt-exclude-tracker=*","--bt-tracker=http://127.0.0.1:18082/announce","test-env/fixtures/bt/web-http.torrent"]}
+{"name":"bt-09-udp-tracker","args":["--listen-port=17009","test-env/fixtures/bt/web-udp.torrent"]}
+{"name":"bt-10-dht","args":["--listen-port=17010","--enable-dht=true","--dht-entry-point=127.0.0.1:18086","--dht-listen-port=16881","test-env/fixtures/bt/web.torrent"]}
+{"name":"bt-11-crypto","args":["--listen-port=17011","--bt-require-crypto=true","test-env/fixtures/bt/web.torrent"]}
+{"name":"bt-12-bad-metainfo","args":["--listen-port=17012","test-env/fixtures/bt/bad.torrent"]}
+{"name":"bt-13-show-files","args":["--listen-port=17013","-S","test-env/fixtures/bt/multi-web.torrent"]}

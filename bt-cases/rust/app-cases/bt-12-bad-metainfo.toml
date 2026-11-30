@@ -1,0 +1,4 @@
+bin.name = "aria2c"
+args = ["--listen-port=17012", "test-env/fixtures/bt/bad.torrent"]
+status.code = 25
+fs.sandbox = true

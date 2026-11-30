@@ -1,0 +1,27 @@
+{
+  "multi-web.torrent": {
+    "files": [
+      "multi/a.bin",
+      "multi/b.bin"
+    ],
+    "info_hash": "41148e6348d80bfcd9bf9c1191a112c9be698c7c"
+  },
+  "web-http.torrent": {
+    "files": [
+      "single.bin"
+    ],
+    "info_hash": "70f103f0b7fb98b2e9fef928ad9baca76586447d"
+  },
+  "web-udp.torrent": {
+    "files": [
+      "single.bin"
+    ],
+    "info_hash": "70f103f0b7fb98b2e9fef928ad9baca76586447d"
+  },
+  "web.torrent": {
+    "files": [
+      "single.bin"
+    ],
+    "info_hash": "70f103f0b7fb98b2e9fef928ad9baca76586447d"
+  }
+}

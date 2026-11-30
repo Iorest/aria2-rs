@@ -1,0 +1,24 @@
+
+[..] [..] [[1;32mNOTICE[0m] Downloading 1 item(s)
+
+[..] [..] [[1;32mNOTICE[0m] IPv4 BitTorrent: listening on TCP port 17005
+
+[..] [..] [[1;32mNOTICE[0m] IPv6 BitTorrent: listening on TCP port 17005
+
+[..] [..] [[1;32mNOTICE[0m] Download of selected files was complete.
+
+[..] [..] [[1;32mNOTICE[0m] Seeding is over.
+[..]
+...
+[..] [..] [[1;32mNOTICE[0m] Download complete: downloads/multi
+
+[..] [..] [[1;32mNOTICE[0m] Your share ratio was 0.0, uploaded/downloaded=0B/16KiB
+
+
+Download Results:
+gid   |stat|avg speed  |path/URI
+======+====+===========+=======================================================
+[..]|OK  |[..]|downloads/multi/b.bin
+
+Status Legend:
+(OK):download completed.

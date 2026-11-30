@@ -1,0 +1,4 @@
+bin.name = "aria2c"
+args = ["--listen-port=17002", "--bt-stop-timeout=2", "magnet:?xt=urn:btih:70F103F0B7FB98B2E9FEF928AD9BACA76586447D&dn=single.bin&tr=http%3A%2F%2F127.0.0.1%3A18082%2Fannounce"]
+status.code = 7
+fs.sandbox = true

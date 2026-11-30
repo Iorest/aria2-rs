@@ -1,0 +1,4 @@
+bin.name = "aria2c"
+args = ["--listen-port=17009", "test-env/fixtures/bt/web-udp.torrent"]
+status.code = 0
+fs.sandbox = true
