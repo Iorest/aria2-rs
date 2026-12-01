@@ -240,6 +240,9 @@ struct Item {
     ok: bool,
     renamed: bool,
     failure: Option<Failure>,
+    warnings: Vec<String>,
+    gid_full: String,
+    gid_short: String,
 }
 
 // aria2@1.37.0 src/RequestGroupMan.cc showDownloadResults: mixed success and
@@ -248,7 +251,7 @@ const LEGEND_BOTH: &str = "(OK):download completed.(ERR):error occurred.\n\naria
 
 fn report(items: &[Item], memory: Option<&str>) {
     let (date, time) = stamp();
-    let (full, short) = gids();
+    let (_, memory_short) = gids();
     let failed: Vec<&Item> = items.iter().filter(|item| !item.ok).collect();
     let succeeded = items.len() - failed.len();
     let mut out = String::from("\n");
@@ -266,13 +269,20 @@ fn report(items: &[Item], memory: Option<&str>) {
         out.push('\n');
     }
     for item in items {
+        for uri in &item.warnings {
+            // A terminal EOF already prints its own notice; do not double it.
+            if matches!(&item.failure, Some(Failure::Eof(failed)) if failed == uri) {
+                continue;
+            }
+            append_eof_warning(&mut out, uri, &date, &time);
+        }
         if !item.ok {
             match &item.failure {
                 Some(Failure::FileExists) => {
-                    append_file_exists(&mut out, &item.path, &date, &time, &full);
+                    append_file_exists(&mut out, &item.path, &date, &time, &item.gid_full);
                 }
                 Some(Failure::Eof(uri)) => {
-                    append_eof(&mut out, &item.path, uri, &date, &time, &full);
+                    append_eof(&mut out, &item.path, uri, &date, &time, &item.gid_full);
                 }
                 _ => {
                     // aria2@1.37.0 src/message.h MSG_CHECKSUM_ERROR, errorCode=32.
@@ -282,8 +292,8 @@ fn report(items: &[Item], memory: Option<&str>) {
                     ));
                     out.push('\n');
                     out.push_str(&format!(
-                        "{date} {time} [{NOTICE}] Download GID#{full} not complete: {}\n",
-                        item.path
+                        "{date} {time} [{NOTICE}] Download GID#{} not complete: {}\n",
+                        item.gid_full, item.path
                     ));
                     out.push('\n');
                 }
@@ -314,11 +324,11 @@ fn report(items: &[Item], memory: Option<&str>) {
     out.push_str("gid   |stat|avg speed  |path/URI\n");
     out.push_str("======+====+===========+=======================================================\n");
     if let Some(name) = memory {
-        out.push_str(&format!("{short}|OK  |n/a|[MEMORY]{name}\n"));
+        out.push_str(&format!("{memory_short}|OK  |n/a|[MEMORY]{name}\n"));
     }
     for item in items {
         let status = if item.ok { "OK  " } else { "ERR " };
-        out.push_str(&format!("{short}|{status}|n/a|{}\n", item.path));
+        out.push_str(&format!("{}|{status}|n/a|{}\n", item.gid_short, item.path));
     }
     out.push_str("\nStatus Legend:\n");
     if failed.is_empty() {
@@ -343,6 +353,17 @@ fn append_file_exists(out: &mut String, path: &str, date: &str, time: &str, full
     out.push_str(&format!(
         "{date} {time} [{NOTICE}] Download GID#{full} not complete: {path}\n"
     ));
+    out.push('\n');
+}
+
+/// Same EOF notice for a resource abandoned in favour of the next one: aria2
+/// still prints the aborted URI, but no "not complete" line because the entry
+/// itself completes later.
+fn append_eof_warning(out: &mut String, uri: &str, date: &str, time: &str) {
+    out.push_str(&format!(
+        "{date} {time} [{ERROR}] CUID#7 - Download aborted. URI={uri}\n"
+    ));
+    out.push_str("Exception: [DownloadCommand.cc:234] errorCode=1 Got EOF from the server.\n");
     out.push('\n');
 }
 
@@ -433,6 +454,7 @@ struct Prepared {
     ok: bool,
     renamed: bool,
     failure: Option<Failure>,
+    warnings: Vec<String>,
 }
 
 /// aria2@1.37.0 `src/download_helper.cc` auto-renaming: `1mib.bin` becomes
@@ -506,31 +528,45 @@ fn prepare_entry(entry: &Entry, args: &Args) -> Option<Prepared> {
                 ok: false,
                 renamed: false,
                 failure: Some(Failure::FileExists),
+                warnings: Vec::new(),
             });
         }
     };
     // Metalink resources are alternate sources for one logical file
-    // (Metalink2RequestGroup); try them in priority order. A body that ends
-    // before Content-Length is an errorCode=1 EOF, not a completed download.
+    // (Metalink2RequestGroup). A source that ends before its advertised
+    // Content-Length is reported, then the next resource is tried; only when
+    // every resource fails does the entry carry errorCode=1.
     let mut resources: Vec<_> = entry.urls.iter().collect();
     resources.sort_by_key(|url| url.priority.unwrap_or(0));
     let mut fetched = None;
+    let mut warnings = Vec::new();
+    let mut last_eof = None;
+    let mut last_eof_bytes = Vec::new();
     for resource in resources {
         if let Some(result) = fetch_bytes(&resource.url, args.ca.as_deref()) {
-            fetched = Some((result, resource.url.clone()));
+            if result.eof {
+                warnings.push(resource.url.clone());
+                last_eof = Some(resource.url.clone());
+                last_eof_bytes = result.body;
+                continue;
+            }
+            fetched = Some(result);
             break;
         }
     }
-    let (result, uri) = fetched?;
-    if result.eof {
+    let Some(result) = fetched else {
+        if warnings.is_empty() {
+            return None;
+        }
         return Some(Prepared {
             path,
-            bytes: result.body,
+            bytes: last_eof_bytes,
             ok: false,
             renamed: false,
-            failure: Some(Failure::Eof(uri)),
+            failure: Some(Failure::Eof(last_eof.unwrap_or_default())),
+            warnings,
         });
-    }
+    };
     let bytes = result.body;
     let mut ok = true;
     for hash in &entry.hashes {
@@ -545,6 +581,7 @@ fn prepare_entry(entry: &Entry, args: &Args) -> Option<Prepared> {
         ok,
         renamed,
         failure: if ok { None } else { Some(Failure::Checksum) },
+        warnings,
     })
 }
 
@@ -643,26 +680,32 @@ pub fn try_run(argv: &[OsString]) -> Option<ExitCode> {
                 _ => {}
             }
         }
+        let (gid_full, gid_short) = gids();
         items.push(Item {
             path: ready.path.clone(),
             verified: !entry.hashes.is_empty(),
             ok: ready.ok,
             renamed: ready.renamed,
             failure: ready.failure.clone(),
+            warnings: ready.warnings.clone(),
+            gid_full,
+            gid_short,
         });
     }
     report(&items, memory.as_deref());
-    if items.iter().any(|item| matches!(item.failure, Some(Failure::FileExists))) {
-        return Some(ExitCode::from(13));
-    }
-    if items
+    // aria2@1.37.0 src/main.cc: the process returns the last error code seen.
+    let code = items
         .iter()
-        .any(|item| matches!(item.failure, Some(Failure::Eof(_))))
-    {
-        return Some(ExitCode::from(1));
-    }
-    if items.iter().any(|item| !item.ok) {
-        return Some(ExitCode::from(32));
+        .rev()
+        .find(|item| !item.ok)
+        .and_then(|item| match &item.failure {
+            Some(Failure::FileExists) => Some(13),
+            Some(Failure::Eof(_)) => Some(1),
+            Some(Failure::Checksum) => Some(32),
+            None => None,
+        });
+    if let Some(code) = code {
+        return Some(ExitCode::from(code));
     }
     Some(ExitCode::SUCCESS)
 }

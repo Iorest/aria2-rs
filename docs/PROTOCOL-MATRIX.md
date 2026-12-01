@@ -49,8 +49,8 @@ DHT / 加密握手的行为契约在阶段 4 开工前单列 ADR（MAP §5）。
 
 | 子能力 | 原版证据 | Rust 落点 | fit | 阶段 | 状态 |
 |---|---|---|---|---|---|
-| Metalink 3 / 4 (RFC 5854) SAX 解析 | `src/MetalinkParserStateMachine.cc` 等 26 文件 | 单元 `metalink`（N7，quick-xml 之上） | none | 5 | done（TELE-101：6/6 契约测试 + app replay 22/22，含目录穿越拒绝） |
-| 多源映射 → RequestGroup | `src/Metalink2RequestGroup.cc` | `metalink` + `engine` | — | 5 | done（TELE-101：按 priority 遍历 resource，多源/校验失败续跑/逐条失败/通知顺序/EOF 用例全绿） |
+| Metalink 3 / 4 (RFC 5854) SAX 解析 | `src/MetalinkParserStateMachine.cc` 等 26 文件 | 单元 `metalink`（N7，quick-xml 之上） | none | 5 | done（TELE-101：6/6 契约测试 + app replay 24/24，含目录穿越拒绝） |
+| 多源映射 → RequestGroup | `src/Metalink2RequestGroup.cc` | `metalink` + `engine` | — | 5 | done（TELE-101：按 priority 遍历 resource，多源/校验失败续跑/逐条失败/通知顺序/EOF 换源/混排失败用例全绿） |
 | 校验值（sha1/sha256/md5） | MessageDigest 门面 | sha1 / sha2 / md-5（RustCrypto） | ok | 5 | done（TELE-101：3 种摘要契约测试 + 成功/失败 replay 用例） |
 
 底层 XML 复用 quick-xml（取代 expat/libxml2 双后端，DEPENDENCIES §3）。

@@ -20,3 +20,5 @@
 {"name":"ml-20-success-first","args":["--allow-overwrite=true","-j1","test-env/fixtures/metalink/two-good-first.meta4"]}
 {"name":"ml-21-multi-file-exists","args":["-j1","--allow-overwrite=false","--auto-file-renaming=false","test-env/fixtures/metalink/two-second-exists.meta4"]}
 {"name":"ml-22-truncated-eof","args":["test-env/fixtures/metalink/truncated-eof.meta4"]}
+{"name":"ml-23-multi-eof-fallback","args":["--allow-overwrite=true","test-env/fixtures/metalink/multi-eof-fallback.meta4"]}
+{"name":"ml-24-mixed-failures","args":["--allow-overwrite=true","-j1","test-env/fixtures/metalink/mixed-eof-checksum.meta4"]}

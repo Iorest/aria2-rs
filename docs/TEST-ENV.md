@@ -45,7 +45,7 @@ aria2-rs/
 ├── downloads/                 # gitignore：--fresh 快照模板（.gitkeep 占位）
 ├── rust/app-cases/            # app record 产出（trycmd 文件），入 git
 ├── bt-cases/                   # 阶段 4：13 条 BT app replay 录制根（入 git）
-└── metalink-cases/             # 阶段 5：22 条 Metalink app replay 录制根（入 git）
+└── metalink-cases/             # 阶段 5：24 条 Metalink app replay 录制根（入 git）
 ```
 
 隔离规则：
@@ -118,7 +118,7 @@ python3 test-env/gen_certs.py   # 写 test-env/certs/{ca,server}.{crt,key}
 
 - `manifest.json` 记录 `{"文件名": {"size", "sha256"}}`，**入 git**；`setup.sh` 每次重新生成并执行 `git diff --exit-code test-env/manifest.json` —— 确定性闸门，夹具漂移即失败。
 - 夹具本体不进 git（生成物），经 `--fresh` 快照进每个 case（§2.3）。
-阶段扩展点：RPC（阶段 3）复用 HTTP 端口；BT（阶段 4）`test-env/gen_bt_fixtures.py` 自制 `test-env/fixtures/bt/*.torrent`（bencode 确定性、infoHash 入 `catalogue.json`，可复现），trackers/peer 只绑 127.0.0.1（§3），**不接公网 tracker/DHT**；Metalink（阶段 5）由 `test-env/gen_metalink_fixtures.py` 自制 `test-env/fixtures/metalink/*.meta4|*.metalink`（Metalink 3/4、多源、sha-1/sha-256/md5、metaurl、非法 XML、目录穿越、首个 entry 校验失败、自动改名、既不许覆盖也不许改名（单条与多 entry）、成功在前失败在后、服务器提前断开的 EOF，摘要按固定 pattern 计算），资源 URI 全为 loopback；该根的公共参数不注入 `--allow-overwrite=true`，由各用例显式声明。均遵循 §1.2「只用副本」。阶段 4 落点：`cases/bt.jsonl` → `bt-cases/rust/app-cases/`，13 条原版回放 13/13（G1）。阶段 5 落点：`cases/metalink.jsonl` → `metalink-cases/rust/app-cases/`，22 条原版回放 22/22（G1）。ADR-002 未获 owner 确认前不领取 `bt-dht` / `bt-mse`。
+阶段扩展点：RPC（阶段 3）复用 HTTP 端口；BT（阶段 4）`test-env/gen_bt_fixtures.py` 自制 `test-env/fixtures/bt/*.torrent`（bencode 确定性、infoHash 入 `catalogue.json`，可复现），trackers/peer 只绑 127.0.0.1（§3），**不接公网 tracker/DHT**；Metalink（阶段 5）由 `test-env/gen_metalink_fixtures.py` 自制 `test-env/fixtures/metalink/*.meta4|*.metalink`（Metalink 3/4、多源、sha-1/sha-256/md5、metaurl、非法 XML、目录穿越、首个 entry 校验失败、自动改名、既不许覆盖也不许改名（单条与多 entry）、成功在前失败在后、服务器提前断开的 EOF、截断后换源、混排失败，摘要按固定 pattern 计算），资源 URI 全为 loopback；该根的公共参数不注入 `--allow-overwrite=true`，由各用例显式声明。均遵循 §1.2「只用副本」。阶段 4 落点：`cases/bt.jsonl` → `bt-cases/rust/app-cases/`，13 条原版回放 13/13（G1）。阶段 5 落点：`cases/metalink.jsonl` → `metalink-cases/rust/app-cases/`，24 条原版回放 24/24（G1）。ADR-002 未获 owner 确认前不领取 `bt-dht` / `bt-mse`。
 
 ## 6. 网络边界与强制手段（验收项 2 之一）
 

@@ -52,6 +52,8 @@
     "ml-19-file-exists",
     "ml-20-success-first",
     "ml-21-multi-file-exists",
-    "ml-22-truncated-eof"
+    "ml-22-truncated-eof",
+    "ml-23-multi-eof-fallback",
+    "ml-24-mixed-failures"
   ]
 }

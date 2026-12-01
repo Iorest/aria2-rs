@@ -173,6 +173,31 @@ def main():
         "  </file>\n"
         "</metalink>\n"
     )
+    fixtures["multi-eof-fallback.meta4"] = (
+        "<?xml version='1.0' encoding='UTF-8'?>\n"
+        f"<metalink xmlns='{V4_NS}'>\n"
+        "  <file name='multi.bin'>\n"
+        "    <size>1048576</size>\n"
+        f"    <url priority='1'>{BASE}/trunc/1mib.bin/524288</url>\n"
+        f"    <url priority='2'>http://localhost:18080/1mib.bin</url>\n"
+        "  </file>\n"
+        "</metalink>\n"
+    )
+    fixtures["mixed-eof-checksum.meta4"] = v4(
+        (
+            "  <file name='truncated.bin'>\n"
+            "    <size>1048576</size>\n"
+            f"    <url>{BASE}/trunc/1mib.bin/524288</url>\n"
+            "  </file>\n"
+        )
+        + (
+            "  <file name='1kib.bin'>\n"
+            "    <size>1024</size>\n"
+            "    <hash type='sha-256'>0000000000000000000000000000000000000000000000000000000000000000</hash>\n"
+            f"    <url>{BASE}/1kib.bin</url>\n"
+            "  </file>\n"
+        )
+    )
 
     for name, xml in fixtures.items():
         (ML / name).write_text(xml, encoding="utf-8")

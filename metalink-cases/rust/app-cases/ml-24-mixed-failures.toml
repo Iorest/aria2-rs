@@ -1,0 +1,4 @@
+bin.name = "aria2c"
+args = ["--allow-overwrite=true", "-j1", "test-env/fixtures/metalink/mixed-eof-checksum.meta4"]
+status.code = 32
+fs.sandbox = true
