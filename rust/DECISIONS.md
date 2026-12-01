@@ -7,6 +7,7 @@
 | # | 决策 | 状态 | 日期 |
 |---|---|---|---|
 | ADR-001 | C++ 无单元级 bridge/record，采用 app replay + 手写契约测试 | Accepted | 2026-11-27 |
+| ADR-002 | DHT（BEP-5）/ MSE 加密握手行为契约与阶段 4 领取边界 | Proposed（待 owner 确认） | 2026-11-30 |
 
 ---
 
@@ -151,3 +152,32 @@ Everything required is in place. Language runtimes and wasm are optional: each m
 ```
 
 （exit code 0。optional 项全部与 aria2-rs 无关，理由见证据 5。）
+
+---
+
+## ADR-002 DHT（BEP-5）/ MSE 加密握手行为契约与阶段 4 领取边界
+
+- **状态**：Proposed（待 owner 确认；确认之前不领取 `bt-dht` / `bt-mse`）
+- **日期**：2026-11-30
+- **背景**：TELE-100 阶段 4 要求开工前单列 DHT/MSE 行为契约 ADR（`rust/MAP.md` §5、`docs/PROTOCOL-MATRIX.md` §3），并规定 DHT/加密握手只起在 loopback。阶段 4 的正向本地种子用例采用 metainfo `url-list` web seed（`cases/bt.jsonl`，`bt-cases/` 录制根）：13 条原版回放 13/13，其中没有 remote peer 握手。
+
+### 一手观察
+
+1. `bt-cases/rust/app-cases/bt-10-dht.stdout`：`--enable-dht=true --dht-entry-point=127.0.0.1:18086 --dht-listen-port=16881` 下原版输出 `IPv4 DHT: listening on UDP port 16881`；同批其他用例使用公共参数 `--enable-dht=false`，该行消失。DHT 的开/关与监听端口是可观测的 stdout 口径（E4）。
+2. `bt-cases/rust/app-cases/bt-09-udp-tracker.stdout`：本机 pinned 原版对 `udp://127.0.0.1:18083/announce` 输出 `errorCode=1 ... udp is not supported yet.`，退出码仍为 0 且 web seed 完成下载。UDP tracker 的「不回应」也是一种等价口径，不能靠前门静默成功来掩盖。
+3. `bt-cases/rust/app-cases/bt-11-crypto.stdout`：`--bt-require-crypto=true` 且只有 web seed 时输出与普通 torrent 一致；MSE 只在 peer 连接建立时生效，不改写 HTTP web seed 通道。
+4. `test-env/run/tracker.log` 实测：原版 announce 携带 `supportcrypto=1`，先发起混淆握手；本地无 MSE 能力的 peer 只见到混淆握手字节，未见 legacy pstr（对应 `src/MSEHandshake.cc` `identifyHandshakeType()` 的分派）。
+
+### 决策
+
+- **D1：本阶段领取边界**。`metainfo`（bendy + infoHash 原始字节）与 `bt-tracker`（HTTP/UDP announce/scrape）按 `docs/DEPENDENCIES.md` §4 N3/§3 bencode 行领取；`bt-peer`、`bt-dht`、`bt-mse` 本阶段**保持 open、不领取**。本地种子下载的等价由 web seed 路径证明，不把未实现的 peer 协议栈伪装成已实现。
+- **D2：DHT 契约**。前门对 `--enable-dht=true` 只绑定 `--dht-listen-port` 指定的 loopback UDP 端口并输出原版的监听 NOTICE（`bt-10-dht` 由 Rust 应答）；不访问 `--dht-entry-point` 之外的节点、不实现节点发现/路由表读写。`bt-dht` 单元仍 open，本阶段不领取。验收只要求 E1/E2/E3/E4/E8 等价，DHT 节点发现与路由表内容按 E20「不比较」。任何将 DHT 真正迁到 Rust 的后续 PR 必须保留 NOTICE 形状并新增契约用例覆盖 `dht.dat` 缺失与启动失败路径。
+- **D3：MSE 契约**。`--bt-require-crypto=true` / `--bt-min-crypto-level` 的 flag 接受与 web seed 下载本阶段由前门实现；peer 间混淆握手不实现。凡出现 remote peer 的用例继续回落原版。后续领取 `bt-mse` 时必须同时更新本 ADR：明确 crypto_provide/crypto_select 协商、RC4 密钥派生、明文回退条件（E20 不比较握手时序，但 E1 退出码与 E8 产物仍比较），并给出与原版逐字差分证据。
+- **D4：`bt-peer` 切分结论**（回填 `rust/MAP.md` §5）：本阶段不拆。`bt-peer` 仍作为一个单元承载 Peer Wire 消息族、choke、PEX、ut_metadata；当前夹具只覆盖 web seed，缺 peer 侧 golden，拆分只会制造无法验收的空壳单元。若后续加入可控本地 seeder，再按消息族/扩展协议拆并逐项登记。
+- **D5：网络边界**。HTTP tracker 18082、UDP tracker 18083、peer 18085 全部绑定 127.0.0.1（`test-env/bt_local.py`），DHT 的 `bt-10` 只给 loopback entry point；不新增任何对外地址或凭据。
+
+### 触发重评条件
+
+- owner 未确认本 ADR 前，`bt-dht` / `bt-mse` 不得领取；确认后仍需按 D2/D3 补契约用例才能领取。
+- 加入可控本地 MSE/DHT 节点并录制到 golden 后，重评 D2/D3 的回落边界。
+- 上游 ADR-001 的重评条件触发时，一并复核本 ADR 的验收通道。
