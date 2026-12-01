@@ -629,7 +629,9 @@ fn output_path(path: &str, args: &Args) -> Result<(String, bool), String> {
 /// in-flight piece entry left behind by an EOF. N7 compares parsed fields.
 fn write_eof_control_file(path: &str, total: u64, completed: u64) -> std::io::Result<()> {
     const BLOCK: u64 = 16 * 1024;
-    let piece_length = total.max(1);
+    // aria2@1.37.0 src/Metalink2RequestGroup.cc:256 uses PREF_PIECE_LENGTH
+    // (default 1 MiB) regardless of the entry's declared size.
+    let piece_length: u64 = 1 << 20;
     let pieces = total.div_ceil(piece_length).max(1);
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&[0x00, 0x01]);
@@ -1069,5 +1071,28 @@ mod tests {
         assert_eq!(http_error_code(404), 3);
         assert_eq!(http_error_code(403), 22);
         assert_eq!(http_error_code(410), 22);
+    }
+
+    #[test]
+    fn eof_control_file_uses_default_piece_length_and_no_inflight_at_zero() {
+        let dir = std::env::temp_dir().join(format!(
+            "aria2-rs-ctl-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("probe.bin");
+        write_eof_control_file(target.to_str().unwrap(), 1024, 0).unwrap();
+        let bytes = fs::read(format!("{}.aria2", target.display())).unwrap();
+        assert_eq!(bytes.len(), 39);
+        assert_eq!(u32::from_be_bytes(bytes[10..14].try_into().unwrap()), 1 << 20);
+        assert_eq!(
+            u32::from_be_bytes(bytes[35..39].try_into().unwrap()),
+            0,
+            "zero bytes received must not leave an in-flight piece"
+        );
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
