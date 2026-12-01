@@ -61,6 +61,8 @@
     "xml-list-methods",
     "xml-malformed",
     "xml-tell-status-missing",
-    "xml-unauthorized"
+    "xml-unauthorized",
+    "zz-404-add-uri",
+    "zz-404-global-stat"
   ]
 }
