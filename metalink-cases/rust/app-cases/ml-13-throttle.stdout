@@ -1,16 +1,6 @@
 
 [..] [..] [[1;32mNOTICE[0m] Downloading 1 item(s)
-[#[..] 16KiB/1.0MiB(1%) CN:1 DL:15KiB ETA:1m3s]
-[#[..] 112KiB/1.0MiB(10%) CN:1 DL:55KiB ETA:16s]
-[#[..] 208KiB/1.0MiB(20%) CN:1 DL:69KiB ETA:11s]
-[#[..] 304KiB/1.0MiB(29%) CN:1 DL:75KiB ETA:9s]
-[#[..] 416KiB/1.0MiB(40%) CN:1 DL:83KiB ETA:7s]
-[#[..] 512KiB/1.0MiB(50%) CN:1 DL:85KiB ETA:6s]
-[#[..] 608KiB/1.0MiB(59%) CN:1 DL:86KiB ETA:4s]
-[#[..] 704KiB/1.0MiB(68%) CN:1 DL:87KiB ETA:3s]
-[#[..] 816KiB/1.0MiB(79%) CN:1 DL:90KiB ETA:2s]
-[#[..] 912KiB/1.0MiB(89%) CN:1 DL:99KiB ETA:1s]
-[#[..] 0.9MiB/1.0MiB(90%) CN:1 DL:90KiB ETA:1s]
+...
 
 [..] [..] [[1;32mNOTICE[0m] Verification finished successfully. file=downloads/1mib.bin
 

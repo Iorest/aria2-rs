@@ -81,6 +81,7 @@ BT 用例逐条带唯一 `--listen-port=17001..17013`：CI 的 13 例并行回�
 - **跨行 GID**：自动通配不校验跨行耦合；阶段 1 已落地 `test-env/check-gid-consistency.py`（EQUIVALENCE N1），逐次运行把结果表短 GID 与 `GID#` 长 GID 做成一一映射断言，作为 G2 后的 CI 步骤。
 - **正向覆盖与私钥**：HTTPS/FTP 正向用例必须 `exit 0` 且 `.out/` 有产物（CI 加显式断言）；录制品经 `test-env/scrub-cases.sh` 删除 `*.key`，scrub 正则覆盖 PKCS#8 `BEGIN [A-Z ]*PRIVATE KEY`。证书由 `test-env/gen_certs.py` 可复现生成：同一密钥对/信任锚，ECDSA 签名随机故字节不保证相同。
 - **进度行批量归一化**：`test-env/normalize-progress.py` 在录制后对 22 个含下载通知的用例只删除 `[#GID ...]`、`*** Download Progress Summary ... ***` 等进度形状的行，以及 macOS 独有的 `Allocating disk space` 提示（平台噪声），并在保留的每条通知前插入 `...`；NOTICE 级别、`Verification finished successfully`、完成路径、退出码与结果表仍是逐字锚点。脚本幂等（先去掉旧 `...` 再重建）。这是 EQUIVALENCE N3/N9 的 trycmd 表达。录制前必须确保 `downloads/` 只有 setup 生成的夹具状态，否则初始文件会被快照进 `files/` 并让回放判定「未写入」。
+- `normalize-progress.py` 可接一个用例目录参数（默认 `rust/app-cases`）；Metalink 根的重录须执行 `python3 test-env/normalize-progress.py metalink-cases/rust/app-cases`，否则 macOS 录出的逐条进度行（含固定字节数与 ETA）会在 Linux CI 的原版回放中失配（TELE-101 审查复跑实测）。
 - **结果表断言恢复**：`test-env/restore-tables.py` 把 record 因两跑不一致而整行通配的结果行恢复为 `[..]|OK  |[..]|<path>`，图例恢复为 `(OK):download completed.`；单一下载用例用字面路径，多 URI 用例保留 `downloads/[..].bin` 形状以容忍顺序。man-08 完成行保留 `NOTICE` 字面。四个反向变异（`OK`→`ERR`、图例改 `(ERR)`、完成行 `NOTICE`→`ERROR`、man-05 表行 `OK`→`ERR`）均变红。
 - **已知限制**：锚点前的 `...` 会吸收任意多行，不只进度行（实测插入 `[ERROR] INJECTED bogus` 仍通过）；这是 trycmd 表达 N9 的边界。严格收紧需把进度行归一为固定形状/计数，留待阶段 2。
 
