@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Deterministic Metalink fixtures for the stage-5 app-replay cases.
+
+Every XML file is self-made (TEST-ENV section 1.2 "only copies") and points at
+loopback fixture files served by test-env/httpserver.py on 127.0.0.1:18080.
+Checksums are computed from the same fixed 256-byte pattern used by setup.sh,
+so no real download, user file or public Metalink is involved.
+"""
+
+import hashlib
+import shutil
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+ML = ROOT / "test-env/fixtures/metalink"
+HTTP = ROOT / "test-env/fixtures/http"
+BASE = "http://127.0.0.1:18080"
+LOCALHOST = "http://localhost:18080"
+V4_NS = "urn:ietf:params:xml:ns:metalink"
+V3_NS = "http://www.metalinker.org/"
+
+
+def pattern(size):
+    return (bytes(range(256)) * ((size // 256) + 1))[:size]
+
+
+def digest(name, kind):
+    basename = Path(name).name
+    data = pattern({"1kib.bin": 1024, "1mib.bin": 1024 * 1024, "empty.bin": 0}[basename])
+    algorithm = kind.replace("-", "")
+    return getattr(hashlib, algorithm)(data).hexdigest()
+
+
+def v4_file(name, size, hashes, urls, extra=""):
+    digest_xml = "".join(
+        f"    <hash type='{kind}'>{digest(name, kind)}</hash>\n" for kind in hashes
+    )
+    url_xml = "".join(f"    <url>{url}</url>\n" for url in urls)
+    return (
+        f"  <file name='{name}'>\n"
+        f"    <size>{size}</size>\n"
+        f"{digest_xml}{url_xml}{extra}  </file>\n"
+    )
+
+
+def v4(files):
+    return (
+        "<?xml version='1.0' encoding='UTF-8'?>\n"
+        f"<metalink xmlns='{V4_NS}'>\n" + files + "</metalink>\n"
+    )
+
+
+def v3(name, size, kind, url):
+    return (
+        "<?xml version='1.0' encoding='UTF-8'?>\n"
+        f"<metalink version='3.0' xmlns='{V3_NS}'>\n"
+        "  <files>\n"
+        f"    <file name='{name}'>\n"
+        f"      <size>{size}</size>\n"
+        "      <verification>\n"
+        f"        <hash type='{kind}'>{digest(name, kind)}</hash>\n"
+        "      </verification>\n"
+        "      <resources>\n"
+        f"        <url type='http'>{url}</url>\n"
+        "      </resources>\n"
+        "    </file>\n"
+        "  </files>\n"
+        "</metalink>\n"
+    )
+
+
+def main():
+    if ML.exists():
+        shutil.rmtree(ML)
+    ML.mkdir(parents=True)
+    HTTP.mkdir(parents=True, exist_ok=True)
+
+    fixtures = {}
+    fixtures["single-v4.meta4"] = v4(
+        v4_file("1mib.bin", 1048576, ["sha-1"], [f"{BASE}/1mib.bin"])
+    )
+    fixtures["single-v3.metalink"] = v3("1kib.bin", 1024, "sha1", f"{BASE}/1kib.bin")
+    fixtures["multi-source.meta4"] = v4(
+        v4_file(
+            "1kib.bin",
+            1024,
+            ["sha-1"],
+            [f"{BASE}/1kib.bin", f"{LOCALHOST}/1kib.bin"],
+        )
+    )
+    fixtures["two-files.meta4"] = v4(
+        v4_file("1kib.bin", 1024, ["md5"], [f"{BASE}/1kib.bin"])
+        + v4_file(
+            "empty.bin",
+            0,
+            ["sha-256"],
+            [f"{BASE}/empty.bin"],
+        )
+    )
+    fixtures["relative.meta4"] = v4(
+        v4_file("sub/1kib.bin", 1024, ["sha-1"], [f"{BASE}/1kib.bin"])
+    )
+    fixtures["bad-checksum.meta4"] = (
+        "<?xml version='1.0' encoding='UTF-8'?>\n"
+        f"<metalink xmlns='{V4_NS}'>\n"
+        "  <file name='1kib.bin'>\n"
+        "    <size>1024</size>\n"
+        "    <hash type='sha-256'>0000000000000000000000000000000000000000000000000000000000000000</hash>\n"
+        f"    <url>{BASE}/1kib.bin</url>\n"
+        "  </file>\n"
+        "</metalink>\n"
+    )
+    fixtures["malformed.meta4"] = (
+        "<?xml version='1.0' encoding='UTF-8'?>\n"
+        f"<metalink xmlns='{V4_NS}'>\n"
+        "  <file name='truncated.bin'\n"
+    )
+    fixtures["metaurl.meta4"] = v4(
+        v4_file(
+            "single.bin",
+            65536,
+            [],
+            [],
+            extra="    <metaurl mediatype='torrent'>"
+            f"{BASE}/web.torrent</metaurl>\n",
+        )
+    )
+
+    for name, xml in fixtures.items():
+        (ML / name).write_text(xml, encoding="utf-8")
+        # The HTTP copy backs the --follow-metalink=mem remote case; the
+        # reference case uses the local path under fixtures/metalink/.
+        (HTTP / name).write_text(xml, encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

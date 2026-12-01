@@ -1,0 +1,4 @@
+bin.name = "aria2c"
+args = ["--follow-metalink=mem", "http://127.0.0.1:18080/single-v4.meta4"]
+status.code = 0
+fs.sandbox = true

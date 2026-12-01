@@ -59,6 +59,10 @@
     "sha256": "9ffda00aae34acdb232cb16d4ecc0f9262e66fde06f6f189072edf2a68ed5fed",
     "size": 22020096
   },
+  "http/bad-checksum.meta4": {
+    "sha256": "407c8f92fad306f2098323cf52fe34de9b3edf602cf86bbdc98ee4d150d55a6d",
+    "size": 303
+  },
   "http/bad.torrent": {
     "sha256": "fc4f79428d0f2115f58dda97e2c2db09d3b068fdc7c1904b247d13d01691b1ad",
     "size": 20
@@ -66,6 +70,18 @@
   "http/empty.bin": {
     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "size": 0
+  },
+  "http/malformed.meta4": {
+    "sha256": "2575103471b92d2096c22e17237870918041cb5b464774ef14996de855c5f296",
+    "size": 119
+  },
+  "http/metaurl.meta4": {
+    "sha256": "3717d446481e40b1699e300b6d5abef01a17b9b233df437183c14f4152dbae38",
+    "size": 240
+  },
+  "http/multi-source.meta4": {
+    "sha256": "990744fea3efa41e989240a02feac4fa578ae16e98fbf2a9b63fc59e16f2eb53",
+    "size": 324
   },
   "http/multi-web.torrent": {
     "sha256": "5b3c7210eee9beec1b787e257049ef1b63c696d3b9a49da4061c18de769880e7",
@@ -79,9 +95,25 @@
     "sha256": "a1f259d4365ed4320c377ce26f5c8c56dcdc9a89e7b641bfd8eabfbbeac86654",
     "size": 16384
   },
+  "http/relative.meta4": {
+    "sha256": "d0079117992d1ab978f196d4b7b40b9bf29d4e43cafa100df370d2c680d2718b",
+    "size": 281
+  },
+  "http/single-v3.metalink": {
+    "sha256": "21ba42897adf198176aec569c02b6badd68eed9966a3b5e70f4f9342e2632e3c",
+    "size": 412
+  },
+  "http/single-v4.meta4": {
+    "sha256": "a44ef4d467628d7f1808bd12272c9f91a1f834193ba5924a153799f277b95f74",
+    "size": 280
+  },
   "http/single.bin": {
     "sha256": "7daca2095d0438260fa849183dfc67faa459fdf4936e1bc91eec6b281b27e4c2",
     "size": 65536
+  },
+  "http/two-files.meta4": {
+    "sha256": "03519c0057117ae91ec74c15cc50423a9e1c614dcc6758d3c034ecb57b031648",
+    "size": 467
   },
   "http/web-http.torrent": {
     "sha256": "37a4c3f3c85d786cfc49454459a42cfe3a3f498c94ec914f2b9668d96deb34a6",
@@ -94,5 +126,37 @@
   "http/web.torrent": {
     "sha256": "92509931686f2c67dfd19a8567137e9b3083c5b21551ea5389ad838e8a0d8105",
     "size": 232
+  },
+  "metalink/bad-checksum.meta4": {
+    "sha256": "407c8f92fad306f2098323cf52fe34de9b3edf602cf86bbdc98ee4d150d55a6d",
+    "size": 303
+  },
+  "metalink/malformed.meta4": {
+    "sha256": "2575103471b92d2096c22e17237870918041cb5b464774ef14996de855c5f296",
+    "size": 119
+  },
+  "metalink/metaurl.meta4": {
+    "sha256": "3717d446481e40b1699e300b6d5abef01a17b9b233df437183c14f4152dbae38",
+    "size": 240
+  },
+  "metalink/multi-source.meta4": {
+    "sha256": "990744fea3efa41e989240a02feac4fa578ae16e98fbf2a9b63fc59e16f2eb53",
+    "size": 324
+  },
+  "metalink/relative.meta4": {
+    "sha256": "d0079117992d1ab978f196d4b7b40b9bf29d4e43cafa100df370d2c680d2718b",
+    "size": 281
+  },
+  "metalink/single-v3.metalink": {
+    "sha256": "21ba42897adf198176aec569c02b6badd68eed9966a3b5e70f4f9342e2632e3c",
+    "size": 412
+  },
+  "metalink/single-v4.meta4": {
+    "sha256": "a44ef4d467628d7f1808bd12272c9f91a1f834193ba5924a153799f277b95f74",
+    "size": 280
+  },
+  "metalink/two-files.meta4": {
+    "sha256": "03519c0057117ae91ec74c15cc50423a9e1c614dcc6758d3c034ecb57b031648",
+    "size": 467
   }
 }

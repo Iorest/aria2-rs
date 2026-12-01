@@ -1,0 +1,4 @@
+bin.name = "aria2c"
+args = ["test-env/fixtures/metalink/single-v3.metalink"]
+status.code = 0
+fs.sandbox = true
