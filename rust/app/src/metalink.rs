@@ -450,6 +450,16 @@ fn append_http_failure(
     out.push('\n');
 }
 
+/// Only 2xx bodies are usable content. A 3xx must be left to the original's
+/// redirect handling; treating its empty body as content silently truncates.
+fn usable_status(status: u16) -> bool {
+    (200..=206).contains(&status)
+}
+
+fn http_error_status(status: u16) -> bool {
+    (400..500).contains(&status)
+}
+
 /// aria2@1.37.0 keeps a `usedHosts` set per RequestGroup: after a source on a
 /// host fails, another resource on that same host is not tried.
 fn host_of(uri: &str) -> String {
@@ -673,9 +683,13 @@ fn prepare_entry(entry: &Entry, args: &Args) -> Option<Prepared> {
             let Some(result) = fetch_bytes(&resource.url, args.ca.as_deref()) else {
                 continue;
             };
-            if result.status >= 400 {
-                warnings.push(Warning::Http(resource.url.clone(), result.status));
-                continue;
+            if !usable_status(result.status) {
+                if http_error_status(result.status) {
+                    warnings.push(Warning::Http(resource.url.clone(), result.status));
+                    continue;
+                }
+                // 1xx/3xx/5xx need the original's redirect/error handling.
+                return None;
             }
             if result.eof {
                 if total == 0 {
@@ -697,9 +711,12 @@ fn prepare_entry(entry: &Entry, args: &Args) -> Option<Prepared> {
             let Some(result) = fetch_bytes(&resource.url, args.ca.as_deref()) else {
                 continue;
             };
-            if result.status >= 400 {
-                warnings.push(Warning::Http(resource.url.clone(), result.status));
-                continue;
+            if !usable_status(result.status) {
+                if http_error_status(result.status) {
+                    warnings.push(Warning::Http(resource.url.clone(), result.status));
+                    continue;
+                }
+                return None;
             }
             bytes = result.body;
             complete = true;
@@ -1017,5 +1034,17 @@ mod tests {
             Err(target.to_str().unwrap().to_owned())
         );
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn redirect_status_is_not_promoted_to_content() {
+        assert!(usable_status(200));
+        assert!(usable_status(206));
+        assert!(!usable_status(100));
+        assert!(!usable_status(302));
+        assert!(!usable_status(404));
+        assert!(http_error_status(404));
+        assert!(!http_error_status(302));
+        assert!(!http_error_status(500));
     }
 }

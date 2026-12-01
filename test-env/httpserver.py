@@ -33,6 +33,17 @@ class FixtureHandler(BaseHTTPRequestHandler):
 
     def _send(self, head_only=False):
         rel, path = self._path()
+        parts = rel.split("/")
+
+        # Redirect endpoint for Metalink multi-source cases: 302 + Location,
+        # empty body. aria2 must follow it, never treat the body as content.
+        if len(parts) == 2 and parts[0] == "redirect":
+            host = self.headers.get("Host", f"127.0.0.1:{HTTP_PORT}")
+            self.send_response(302)
+            self.send_header("Location", f"http://{host}/{parts[1]}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
 
         # Deterministic HTTP error endpoints for RPC error-code mapping cases
         # (TELE-133): /status/401, /status/403, /status/500.
@@ -48,7 +59,6 @@ class FixtureHandler(BaseHTTPRequestHandler):
             return
 
         # Truncating endpoint: full Content-Length, N bytes, then disconnect.
-        parts = rel.split("/")
         if len(parts) == 3 and parts[0] == "trunc" and parts[2].isdigit():
             target = os.path.join(FIXTURES, os.path.basename(parts[1]))
             if os.path.basename(parts[1]) != parts[1] or not os.path.isfile(target):
