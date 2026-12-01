@@ -59,6 +59,7 @@
     "ml-26-all-sources-truncated",
     "ml-27-all-404",
     "ml-28-no-size-truncated",
-    "ml-29-404-then-switch"
+    "ml-29-404-then-switch",
+    "ml-30-status-401"
   ]
 }

@@ -139,6 +139,10 @@
     "sha256": "7daca2095d0438260fa849183dfc67faa459fdf4936e1bc91eec6b281b27e4c2",
     "size": 65536
   },
+  "http/status-401.meta4": {
+    "sha256": "4b007fbfb195e2e271dbc40fd284b7552a08daf03de0fb9c0a0bc6eef9ee584d",
+    "size": 205
+  },
   "http/traversal-local.meta4": {
     "sha256": "8d0b7ee719b83a7810178fa578efc0523dac371453c53b3c3d86425168285b3c",
     "size": 283
@@ -234,6 +238,10 @@
   "metalink/single-v4.meta4": {
     "sha256": "a44ef4d467628d7f1808bd12272c9f91a1f834193ba5924a153799f277b95f74",
     "size": 280
+  },
+  "metalink/status-401.meta4": {
+    "sha256": "4b007fbfb195e2e271dbc40fd284b7552a08daf03de0fb9c0a0bc6eef9ee584d",
+    "size": 205
   },
   "metalink/traversal-local.meta4": {
     "sha256": "8d0b7ee719b83a7810178fa578efc0523dac371453c53b3c3d86425168285b3c",

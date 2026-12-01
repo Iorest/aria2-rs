@@ -419,10 +419,14 @@ fn append_eof_warning(out: &mut String, uri: &str, date: &str, time: &str) {
     out.push('\n');
 }
 
-/// aria2@1.37.0 src/HttpSkipResponseCommand.cc:219/240: 404 is a missing
-/// resource (errorCode=3); every other unsuccessful status is errorCode=22.
+/// aria2@1.37.0 src/HttpSkipResponseCommand.cc:215/219/240: 401 is an auth
+/// failure (errorCode=24), 404 a missing resource (3), others are 22.
 fn http_error_code(status: u16) -> u16 {
-    if status == 404 { 3 } else { 22 }
+    match status {
+        404 => 3,
+        401 => 24,
+        _ => 22,
+    }
 }
 
 fn append_http_warning(out: &mut String, uri: &str, status: u16, date: &str, time: &str) {
@@ -433,14 +437,16 @@ fn append_http_warning(out: &mut String, uri: &str, status: u16, date: &str, tim
     out.push_str(&format!(
         "Exception: [AbstractCommand.cc:351] errorCode={code} URI={uri}\n"
     ));
-    if status == 404 {
-        out.push_str(&format!(
+    match status {
+        404 => out.push_str(&format!(
             "  -> [HttpSkipResponseCommand.cc:219] errorCode={code} Resource not found\n"
-        ));
-    } else {
-        out.push_str(&format!(
+        )),
+        401 => out.push_str(&format!(
+            "  -> [HttpSkipResponseCommand.cc:215] errorCode={code} Authorization failed.\n"
+        )),
+        _ => out.push_str(&format!(
             "  -> [HttpSkipResponseCommand.cc:240] errorCode={code} The response status is not successful. status={status}\n"
-        ));
+        )),
     }
     out.push('\n');
 }
@@ -708,6 +714,30 @@ fn prepare_entry(entry: &Entry, args: &Args) -> Option<Prepared> {
                 }
                 // 1xx/3xx/5xx need the original's redirect/error handling.
                 return None;
+            }
+            // aria2 retries with Range 0-(size-1) when the response's
+            // Content-Length disagrees with the declared Metalink size;
+            // a 200 (or a short 206) is errorCode=8, never a completed file.
+            if total > 0 && result.content_length.is_some_and(|cl| cl != total) {
+                let range = fetch_range(&resource.url, args.ca.as_deref(), 0, total - 1)?;
+                let response = match &range.content_range {
+                    Some(cr) => cr.strip_prefix("bytes ").unwrap_or(cr).to_owned(),
+                    None => {
+                        let cl = range.content_length.unwrap_or(0);
+                        format!("0-{}/{}", cl.saturating_sub(1), cl)
+                    }
+                };
+                if range.status == 206 && range.body.len() as u64 == total {
+                    bytes = range.body;
+                    complete = true;
+                    break;
+                }
+                failure = Some(Failure::InvalidRange {
+                    uri: resource.url.clone(),
+                    request: format!("0-{}/{}", total - 1, total),
+                    response,
+                });
+                break;
             }
             if result.eof {
                 if total == 0 {
@@ -1069,6 +1099,7 @@ mod tests {
     #[test]
     fn http_status_maps_to_aria2_error_code() {
         assert_eq!(http_error_code(404), 3);
+        assert_eq!(http_error_code(401), 24);
         assert_eq!(http_error_code(403), 22);
         assert_eq!(http_error_code(410), 22);
     }

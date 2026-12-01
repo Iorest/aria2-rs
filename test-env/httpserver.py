@@ -65,6 +65,14 @@ class FixtureHandler(BaseHTTPRequestHandler):
             self.end_headers()
             return
 
+        # Content-Length without any body: probes CL-vs-size mismatch.
+        if len(parts) == 2 and parts[0] == "zero" and parts[1].isdigit():
+            self.send_response(200)
+            self.send_header("Content-Length", parts[1])
+            self.end_headers()
+            self.close_connection = True
+            return
+
         # Truncating endpoint: full Content-Length, N bytes, then disconnect.
         if len(parts) == 3 and parts[0] == "trunc" and parts[2].isdigit():
             target = os.path.join(FIXTURES, os.path.basename(parts[1]))

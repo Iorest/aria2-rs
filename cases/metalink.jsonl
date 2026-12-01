@@ -27,3 +27,4 @@
 {"name":"ml-27-all-404","args":["--allow-overwrite=true","test-env/fixtures/metalink/all-404.meta4"]}
 {"name":"ml-28-no-size-truncated","args":["--allow-overwrite=true","test-env/fixtures/metalink/no-size-truncated.meta4"]}
 {"name":"ml-29-404-then-switch","args":["--allow-overwrite=true","test-env/fixtures/metalink/404-then-switch.meta4"]}
+{"name":"ml-30-status-401","args":["--allow-overwrite=true","test-env/fixtures/metalink/status-401.meta4"]}

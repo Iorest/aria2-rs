@@ -256,6 +256,7 @@ fn target_for(uri: &str, opts: &Options) -> Option<Target> {
 struct Response {
     status: u16,
     content_length: Option<u64>,
+    content_range: Option<String>,
     body: Vec<u8>,
 }
 /// HTTP/1.1 chunked transfer decoding (RFC 9112 §7.1). Returns `None` for a
@@ -449,6 +450,7 @@ fn send_request(
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
     let mut content_length = None;
+    let mut content_range = None;
     let mut chunked = false;
     loop {
         line.clear();
@@ -458,6 +460,9 @@ fn send_request(
         if let Some((name, value)) = line.split_once(':') {
             if name.eq_ignore_ascii_case("content-length") {
                 content_length = value.trim().parse().ok();
+            }
+            if name.eq_ignore_ascii_case("content-range") {
+                content_range = Some(value.trim().to_owned());
             }
             if name.eq_ignore_ascii_case("transfer-encoding")
                 && value.to_ascii_lowercase().contains("chunked")
@@ -478,6 +483,7 @@ fn send_request(
     Ok(Response {
         status,
         content_length,
+        content_range,
         body,
     })
 }
@@ -517,6 +523,8 @@ pub(crate) fn fetch_bytes(uri: &str, ca: Option<&str>) -> Option<RawBytes> {
 /// ignored the Range header (aria2 errorCode=8).
 pub(crate) struct RangeBytes {
     pub status: u16,
+    pub content_length: Option<u64>,
+    pub content_range: Option<String>,
     pub body: Vec<u8>,
 }
 
@@ -529,6 +537,8 @@ pub(crate) fn fetch_range(
     let response = request(uri, Some((start, end)), ca).ok()?;
     Some(RangeBytes {
         status: response.status,
+        content_length: response.content_length,
+        content_range: response.content_range,
         body: response.body,
     })
 }

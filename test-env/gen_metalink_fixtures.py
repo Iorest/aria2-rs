@@ -244,6 +244,14 @@ def main():
         "  </file>\n"
         "</metalink>\n"
     )
+    fixtures["status-401.meta4"] = (
+        "<?xml version='1.0' encoding='UTF-8'?>\n"
+        f"<metalink xmlns='{V4_NS}'>\n"
+        "  <file name='denied.bin'><size>1024</size>\n"
+        f"    <url>{BASE}/status/401</url>\n"
+        "  </file>\n"
+        "</metalink>\n"
+    )
 
     for name, xml in fixtures.items():
         (ML / name).write_text(xml, encoding="utf-8")
