@@ -511,6 +511,27 @@ pub(crate) fn fetch_bytes(uri: &str, ca: Option<&str>) -> Option<RawBytes> {
     })
 }
 
+/// Ranged GET used when a Metalink resource is resumed from a previous
+/// source's partial bytes. The status distinguishes 206 from a server that
+/// ignored the Range header (aria2 errorCode=8).
+pub(crate) struct RangeBytes {
+    pub status: u16,
+    pub body: Vec<u8>,
+}
+
+pub(crate) fn fetch_range(
+    uri: &str,
+    ca: Option<&str>,
+    start: u64,
+    end: u64,
+) -> Option<RangeBytes> {
+    let response = request(uri, Some((start, end)), ca).ok()?;
+    Some(RangeBytes {
+        status: response.status,
+        body: response.body,
+    })
+}
+
 fn total_length(uri: &str, ca: Option<&str>) -> std::io::Result<u64> {
     let (mut stream, authority, path) = connect(uri, ca)?;
     let response = send_request(&mut stream, &authority, &path, None, true)?;

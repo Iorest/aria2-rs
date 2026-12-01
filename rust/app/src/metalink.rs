@@ -16,7 +16,7 @@ use metalink_rs::{Entry, MetalinkVersion, bad_file_name, parse};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 
-use crate::engine::{ERROR, NOTICE, fetch_bytes, gids, join_dir, legend, stamp};
+use crate::engine::{ERROR, NOTICE, fetch_bytes, fetch_range, gids, join_dir, legend, stamp};
 
 #[derive(Default)]
 struct Args {
@@ -232,6 +232,11 @@ enum Failure {
     Checksum,
     FileExists,
     Eof(String),
+    InvalidRange {
+        uri: String,
+        request: String,
+        response: String,
+    },
 }
 
 struct Item {
@@ -283,6 +288,21 @@ fn report(items: &[Item], memory: Option<&str>) {
                 }
                 Some(Failure::Eof(uri)) => {
                     append_eof(&mut out, &item.path, uri, &date, &time, &item.gid_full);
+                }
+                Some(Failure::InvalidRange {
+                    uri,
+                    request,
+                    response,
+                }) => {
+                    append_invalid_range(
+                        &mut out,
+                        uri,
+                        request,
+                        response,
+                        &format!("{date} {time}"),
+                        &item.gid_full,
+                        &item.path,
+                    );
                 }
                 _ => {
                     // aria2@1.37.0 src/message.h MSG_CHECKSUM_ERROR, errorCode=32.
@@ -367,6 +387,15 @@ fn append_eof_warning(out: &mut String, uri: &str, date: &str, time: &str) {
     out.push('\n');
 }
 
+/// aria2@1.37.0 keeps a `usedHosts` set per RequestGroup: after a source on a
+/// host fails, another resource on that same host is not tried.
+fn host_of(uri: &str) -> String {
+    uri.split_once("://")
+        .map(|(_, rest)| rest.split('/').next().unwrap_or(""))
+        .unwrap_or("")
+        .to_owned()
+}
+
 /// aria2@1.37.0 src/DownloadCommand.cc, errorCode=1: the server closed before
 /// the advertised Content-Length was satisfied. N11 normalizes the src line.
 fn append_eof(out: &mut String, path: &str, uri: &str, date: &str, time: &str, full: &str) {
@@ -377,6 +406,33 @@ fn append_eof(out: &mut String, path: &str, uri: &str, date: &str, time: &str, f
     out.push('\n');
     out.push_str(&format!(
         "{date} {time} [{NOTICE}] Download GID#{full} not complete: {path}\n"
+    ));
+    out.push('\n');
+}
+
+/// aria2@1.37.0 src/HttpResponse.cc:86, errorCode=8: the next resource did not
+/// honour the resume Range derived from the previous source's partial bytes.
+fn append_invalid_range(
+    out: &mut String,
+    uri: &str,
+    request: &str,
+    response: &str,
+    stamp: &str,
+    full: &str,
+    path: &str,
+) {
+    out.push_str(&format!(
+        "{stamp} [{ERROR}] CUID#8 - Download aborted. URI={uri}\n"
+    ));
+    out.push_str(&format!(
+        "Exception: [AbstractCommand.cc:351] errorCode=8 URI={uri}\n"
+    ));
+    out.push_str(&format!(
+        "  -> [HttpResponse.cc:86] errorCode=8 Invalid range header. Request: {request}, Response: {response}\n"
+    ));
+    out.push('\n');
+    out.push_str(&format!(
+        "{stamp} [{NOTICE}] Download GID#{full} not complete: {path}\n"
     ));
     out.push('\n');
 }
@@ -532,42 +588,71 @@ fn prepare_entry(entry: &Entry, args: &Args) -> Option<Prepared> {
             });
         }
     };
-    // Metalink resources are alternate sources for one logical file
-    // (Metalink2RequestGroup). A source that ends before its advertised
-    // Content-Length is reported, then the next resource is tried; only when
-    // every resource fails does the entry carry errorCode=1.
+    // Metalink resources are alternate sources for one logical file. aria2
+    // keeps a usedHosts set: after a source on a host fails, another resource
+    // on that same host is not tried; a different host is tried with a Range
+    // resume from the partial bytes already received.
     let mut resources: Vec<_> = entry.urls.iter().collect();
     resources.sort_by_key(|url| url.priority.unwrap_or(0));
-    let mut fetched = None;
+    let total = entry.size.unwrap_or(0);
     let mut warnings = Vec::new();
+    let mut used_hosts: Vec<String> = Vec::new();
+    let mut bytes = Vec::new();
     let mut last_eof = None;
-    let mut last_eof_bytes = Vec::new();
+    let mut complete = false;
+    let mut failure = None;
     for resource in resources {
-        if let Some(result) = fetch_bytes(&resource.url, args.ca.as_deref()) {
+        let host = host_of(&resource.url);
+        if used_hosts.contains(&host) {
+            continue;
+        }
+        if bytes.is_empty() {
+            let Some(result) = fetch_bytes(&resource.url, args.ca.as_deref()) else {
+                continue;
+            };
             if result.eof {
                 warnings.push(resource.url.clone());
                 last_eof = Some(resource.url.clone());
-                last_eof_bytes = result.body;
+                bytes = result.body;
+                used_hosts.push(host);
                 continue;
             }
-            fetched = Some(result);
+            bytes = result.body;
+            complete = true;
             break;
         }
-    }
-    let Some(result) = fetched else {
-        if warnings.is_empty() {
-            return None;
+        let done = bytes.len() as u64;
+        if total <= done {
+            complete = true;
+            break;
         }
+        let Some(range) = fetch_range(&resource.url, args.ca.as_deref(), done, total - 1) else {
+            used_hosts.push(host);
+            continue;
+        };
+        if range.status == 206 {
+            bytes.extend_from_slice(&range.body);
+            complete = true;
+            break;
+        }
+        // A 200 in response to Range means the server ignored it (errorCode=8).
+        failure = Some(Failure::InvalidRange {
+            uri: resource.url.clone(),
+            request: format!("{done}-{}/{}", total - 1, total),
+            response: format!("0-{}/{}", total - 1, total),
+        });
+        break;
+    }
+    if failure.is_some() || !complete {
         return Some(Prepared {
             path,
-            bytes: last_eof_bytes,
+            bytes,
             ok: false,
             renamed: false,
-            failure: Some(Failure::Eof(last_eof.unwrap_or_default())),
+            failure: Some(failure.unwrap_or_else(|| Failure::Eof(last_eof.unwrap_or_default()))),
             warnings,
         });
-    };
-    let bytes = result.body;
+    }
     let mut ok = true;
     for hash in &entry.hashes {
         if !checksum_matches(&hash.kind, &hash.value, &bytes)? {
@@ -673,7 +758,7 @@ pub fn try_run(argv: &[OsString]) -> Option<ExitCode> {
                         1 << 20,
                     );
                 }
-                Some(Failure::Eof(_)) => {
+                Some(Failure::Eof(_)) | Some(Failure::InvalidRange { .. }) => {
                     let total = entry.size.unwrap_or(ready.bytes.len() as u64);
                     let _ = write_eof_control_file(&ready.path, total, ready.bytes.len() as u64);
                 }
@@ -701,6 +786,7 @@ pub fn try_run(argv: &[OsString]) -> Option<ExitCode> {
         .and_then(|item| match &item.failure {
             Some(Failure::FileExists) => Some(13),
             Some(Failure::Eof(_)) => Some(1),
+            Some(Failure::InvalidRange { .. }) => Some(8),
             Some(Failure::Checksum) => Some(32),
             None => None,
         });

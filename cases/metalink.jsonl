@@ -22,3 +22,5 @@
 {"name":"ml-22-truncated-eof","args":["test-env/fixtures/metalink/truncated-eof.meta4"]}
 {"name":"ml-23-multi-eof-fallback","args":["--allow-overwrite=true","test-env/fixtures/metalink/multi-eof-fallback.meta4"]}
 {"name":"ml-24-mixed-failures","args":["--allow-overwrite=true","-j1","test-env/fixtures/metalink/mixed-eof-checksum.meta4"]}
+{"name":"ml-25-same-host-no-fallback","args":["--allow-overwrite=true","test-env/fixtures/metalink/same-host-no-fallback.meta4"]}
+{"name":"ml-26-all-sources-truncated","args":["--allow-overwrite=true","test-env/fixtures/metalink/all-truncated.meta4"]}

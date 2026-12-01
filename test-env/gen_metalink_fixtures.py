@@ -198,6 +198,26 @@ def main():
             "  </file>\n"
         )
     )
+    fixtures["same-host-no-fallback.meta4"] = (
+        "<?xml version='1.0' encoding='UTF-8'?>\n"
+        f"<metalink xmlns='{V4_NS}'>\n"
+        "  <file name='multi.bin'>\n"
+        "    <size>1048576</size>\n"
+        f"    <url priority='1'>{BASE}/trunc/1mib.bin/524288</url>\n"
+        f"    <url priority='2'>{BASE}/1mib.bin</url>\n"
+        "  </file>\n"
+        "</metalink>\n"
+    )
+    fixtures["all-truncated.meta4"] = (
+        "<?xml version='1.0' encoding='UTF-8'?>\n"
+        f"<metalink xmlns='{V4_NS}'>\n"
+        "  <file name='multi.bin'>\n"
+        "    <size>1048576</size>\n"
+        f"    <url priority='1'>{BASE}/trunc/1mib.bin/524288</url>\n"
+        f"    <url priority='2'>http://localhost:18080/trunc/1mib.bin/262144</url>\n"
+        "  </file>\n"
+        "</metalink>\n"
+    )
 
     for name, xml in fixtures.items():
         (ML / name).write_text(xml, encoding="utf-8")

@@ -54,6 +54,8 @@
     "ml-21-multi-file-exists",
     "ml-22-truncated-eof",
     "ml-23-multi-eof-fallback",
-    "ml-24-mixed-failures"
+    "ml-24-mixed-failures",
+    "ml-25-same-host-no-fallback",
+    "ml-26-all-sources-truncated"
   ]
 }
