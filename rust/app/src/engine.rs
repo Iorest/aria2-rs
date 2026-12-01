@@ -487,6 +487,18 @@ fn request(uri: &str, range: Option<(u64, u64)>, ca: Option<&str>) -> std::io::R
     send_request(&mut stream, &authority, &path, range, false)
 }
 
+
+/// One GET without Range, used by the Metalink unit for both the descriptor
+/// XML and each resource. `None` means "not our protocol or not reachable",
+/// so the front door can fall back to the original.
+pub(crate) fn fetch_bytes(uri: &str, ca: Option<&str>) -> Option<Vec<u8>> {
+    let response = request(uri, None, ca).ok()?;
+    if response.status != 200 && response.status != 206 {
+        return None;
+    }
+    Some(response.body)
+}
+
 fn total_length(uri: &str, ca: Option<&str>) -> std::io::Result<u64> {
     let (mut stream, authority, path) = connect(uri, ca)?;
     let response = send_request(&mut stream, &authority, &path, None, true)?;
@@ -554,14 +566,14 @@ pub(crate) fn gids() -> (String, String) {
     (format!("{full:016x}"), format!("{:06x}", full >> 40))
 }
 
-fn filler() -> &'static str {
+pub(crate) fn filler() -> &'static str {
     // Progress readouts are normalized away by test-env/normalize-progress.py;
     // this stands in for the one or more readout lines aria2 prints between
     // notices in a non-TTY run (EQUIVALENCE E3/N9).
     "[#ffffff      0B/0B(0%) CN:0 DL:n/a]\n"
 }
 
-fn legend(err: bool) -> &'static str {
+pub(crate) fn legend(err: bool) -> &'static str {
     if err {
         // aria2@1.37.0 src/RequestGroupMan.cc:753 and :759
         "(ERR):error occurred.\n\naria2 will resume download if the transfer is restarted.\nIf there are any errors, then see the log file. See '-l' option in help/man page for details.\n"
@@ -674,7 +686,7 @@ fn report_eof(uri: &str, path: &str, length: u64) {
 }
 
 /// .aria2 control file: aria2@1.37.0 src/DefaultBtProgressInfoFile.cc:111 save().
-fn write_control_file(path: &str, total: u64, piece_length: u64) -> std::io::Result<()> {
+pub(crate) fn write_control_file(path: &str, total: u64, piece_length: u64) -> std::io::Result<()> {
     let pieces = total.div_ceil(piece_length).max(1);
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&[0x00, 0x01]); // version
