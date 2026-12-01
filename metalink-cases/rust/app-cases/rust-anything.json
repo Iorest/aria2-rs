@@ -49,6 +49,8 @@
     "ml-15-traversal-local",
     "ml-16-traversal-remote",
     "ml-17-multi-bad-first",
-    "ml-18-auto-rename"
+    "ml-18-auto-rename",
+    "ml-19-file-exists",
+    "ml-20-success-first"
   ]
 }

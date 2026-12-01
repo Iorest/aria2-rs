@@ -1,0 +1,22 @@
+
+[..] [..] [[1;32mNOTICE[0m] Downloading 2 item(s)
+...
+[..] [..] [[1;32mNOTICE[0m] Verification finished successfully. file=downloads/1kib.bin
+...
+[..] [..] [[1;32mNOTICE[0m] Download complete: downloads/1kib.bin
+...
+[..] [..] [[1;31mERROR[0m] Checksum error detected. file=downloads/1mib.bin
+...
+[..] [..] [[1;32mNOTICE[0m] Download GID#[..] not complete: downloads/1mib.bin
+...
+Download Results:
+gid   |stat|avg speed  |path/URI
+======+====+===========+=======================================================
+[..]|OK  |[..]|downloads/1kib.bin
+[..]|ERR |[..]|downloads/1mib.bin
+
+Status Legend:
+(OK):download completed.(ERR):error occurred.
+
+aria2 will resume download if the transfer is restarted.
+If there are any errors, then see the log file. See '-l' option in help/man page for details.

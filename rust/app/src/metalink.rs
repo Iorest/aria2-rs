@@ -257,22 +257,21 @@ fn report(items: &[Item], memory: Option<&str>) {
         ));
         out.push('\n');
     }
-    for item in &failed {
-        // aria2@1.37.0 src/message.h MSG_CHECKSUM_ERROR, errorCode=32.
-        out.push_str(&format!(
-            "{date} {time} [{ERROR}] Checksum error detected. file={}\n",
-            item.path
-        ));
-        out.push('\n');
-    }
-    for item in &failed {
-        out.push_str(&format!(
-            "{date} {time} [{NOTICE}] Download GID#{full} not complete: {}\n",
-            item.path
-        ));
-        out.push('\n');
-    }
-    for item in items.iter().filter(|item| item.ok) {
+    for item in items {
+        if !item.ok {
+            // aria2@1.37.0 src/message.h MSG_CHECKSUM_ERROR, errorCode=32.
+            out.push_str(&format!(
+                "{date} {time} [{ERROR}] Checksum error detected. file={}\n",
+                item.path
+            ));
+            out.push('\n');
+            out.push_str(&format!(
+                "{date} {time} [{NOTICE}] Download GID#{full} not complete: {}\n",
+                item.path
+            ));
+            out.push('\n');
+            continue;
+        }
         if item.renamed {
             out.push_str(&format!(
                 "{date} {time} [{NOTICE}] File already exists. Renamed to {}.\n",
@@ -311,6 +310,34 @@ fn report(items: &[Item], memory: Option<&str>) {
     } else {
         out.push_str(LEGEND_BOTH);
     }
+    print!("{out}");
+}
+
+/// aria2@1.37.0 src/RequestGroup.cc:785, errorCode=13. Neither overwrite nor
+/// auto-renaming was allowed, so aria2 refuses to truncate an existing file.
+fn report_file_exists(path: &str) {
+    let (date, time) = stamp();
+    let (full, short) = gids();
+    let mut out = String::from("\n");
+    out.push_str(&format!(
+        "{date} {time} [{NOTICE}] Downloading 1 item(s)\n"
+    ));
+    out.push('\n');
+    out.push_str(&format!("{date} {time} [{ERROR}] Exception caught\n"));
+    out.push_str(&format!(
+        "Exception: [RequestGroup.cc:785] errorCode=13 File {path} exists, but a control file(*.aria2) does not exist. Download was canceled in order to prevent your file from being truncated to 0. If you are sure to download the file all over again, then delete it or add --allow-overwrite=true option and restart aria2.\n"
+    ));
+    out.push('\n');
+    out.push_str(&format!(
+        "{date} {time} [{NOTICE}] Download GID#{full} not complete: {path}\n"
+    ));
+    out.push('\n');
+    out.push_str("Download Results:\n");
+    out.push_str("gid   |stat|avg speed  |path/URI\n");
+    out.push_str("======+====+===========+=======================================================\n");
+    out.push_str(&format!("{short}|ERR |n/a|{path}\n"));
+    out.push_str("\nStatus Legend:\n");
+    out.push_str(legend(true));
     print!("{out}");
 }
 
@@ -506,6 +533,19 @@ pub fn try_run(argv: &[OsString]) -> Option<ExitCode> {
         })
     {
         return None;
+    }
+
+    // Neither overwrite nor auto-renaming is allowed: aria2 refuses to
+    // truncate the existing file (errorCode=13) instead of falling back to
+    // an original invocation whose injected --allow-overwrite=true would.
+    if !args.allow_overwrite
+        && !args.auto_renaming
+        && let Some(entry) = entries
+            .iter()
+            .find(|entry| Path::new(&join_dir(&args.dir, &entry.name)).exists())
+    {
+        report_file_exists(&join_dir(&args.dir, &entry.name));
+        return Some(ExitCode::from(13));
     }
     // Metalink2RequestGroup preserves descriptor order; parallel completion
     // only changes notice timing, not the result-table order.

@@ -40,3 +40,4 @@
 - Metalink 的 `--max-download-limit` / `--max-overall-download-limit` 仍回落原版（E20/E21 时序面）；metaurl 只以 `-S` 覆盖解析，本地无 peer 时真实 BT 下载会挂起。
 - 本机 BT 前门回放显示 100% fallback，与仓库提交报告 15.4% 不一致；A/B 移除 Metalink 早返回后仍为 100%，属本地环境既有现象，非阶段 5 引入。
 - `fetch_bytes` 对每个 resource 整块读入内存、无上限；当前夹具最大 1 MiB，大文件吞吐未在等价性 gate 内验证。
+- `prepare_entry` 先把所有 entry 的字节取回内存再统一落盘，峰值内存为全部条目之和；当前夹具 ≤1 MiB，多条目大文件场景未验证。

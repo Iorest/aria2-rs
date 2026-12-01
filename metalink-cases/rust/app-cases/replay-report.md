@@ -2,8 +2,8 @@
 
 Build: `../test-env/replay-metalink.sh`
 
-Passed: 18/18
+Passed: 20/20
 
-Fallback rate: 5.6% (1/18 cases answered by the original)
+Fallback rate: 5.0% (1/20 cases answered by the original)
 
 Every case matches.

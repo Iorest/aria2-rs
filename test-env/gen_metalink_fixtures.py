@@ -150,6 +150,16 @@ def main():
         )
         + v4_file("1mib.bin", 1048576, ["sha-1"], [f"{BASE}/1mib.bin"])
     )
+    fixtures["two-good-first.meta4"] = v4(
+        v4_file("1kib.bin", 1024, ["sha-1"], [f"{BASE}/1kib.bin"])
+        + (
+            "  <file name='1mib.bin'>\n"
+            "    <size>1048576</size>\n"
+            "    <hash type='sha-256'>0000000000000000000000000000000000000000000000000000000000000000</hash>\n"
+            f"    <url>{BASE}/1mib.bin</url>\n"
+            "  </file>\n"
+        )
+    )
 
     for name, xml in fixtures.items():
         (ML / name).write_text(xml, encoding="utf-8")

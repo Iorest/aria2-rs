@@ -16,3 +16,5 @@
 {"name":"ml-16-traversal-remote","args":["--follow-metalink=mem","http://127.0.0.1:18080/traversal-remote.meta4"]}
 {"name":"ml-17-multi-bad-first","args":["-j1","test-env/fixtures/metalink/two-bad-first.meta4"]}
 {"name":"ml-18-auto-rename","args":["--allow-overwrite=false","--auto-file-renaming=true","test-env/fixtures/metalink/single-v4.meta4"]}
+{"name":"ml-19-file-exists","args":["--allow-overwrite=false","--auto-file-renaming=false","test-env/fixtures/metalink/single-v4.meta4"]}
+{"name":"ml-20-success-first","args":["-j1","test-env/fixtures/metalink/two-good-first.meta4"]}
