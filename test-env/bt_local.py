@@ -96,23 +96,31 @@ class TrackerUDP(socketserver.BaseRequestHandler):
         data, sock = self.request
         if len(data) < 16:
             return
-        magic, action, txid = struct.unpack(">III", data[:12])
-        if magic != 0x4172710198:
-            logging.warning("udp bad magic %s", data[:16].hex())
-            return
-        logging.info("udp action=%d txid=%d len=%d", action, txid, len(data))
-        if action == 0:  # connect
-            response = struct.pack(">IIQ", action, txid, int.from_bytes(CONNECTION_ID, "big"))
-        elif action == 1:  # announce
-            info_hash = data[16:36]
-            logging.info("udp announce hash=%s", info_hash.hex())
-            response = struct.pack(">IIIII", action, txid, 60, 0, 1)
-        elif action == 2:  # scrape
-            info_hash = data[16:36]
-            logging.info("udp scrape hash=%s", info_hash.hex())
-            response = struct.pack(">IIII", action, txid, 1, 0) + struct.pack(">I", 0)
+        if data[:8] == struct.pack(">Q", 0x41727101980):
+            # BEP-15 connect: protocol_id(8) + action(4) + transaction_id(4)
+            action, txid = struct.unpack(">II", data[8:16])
+            if action != 0:
+                logging.warning("udp connect action=%d", action)
+                return
+            logging.info("udp connect txid=%d", txid)
+            response = struct.pack(
+                ">IIQ", action, txid, int.from_bytes(CONNECTION_ID, "big")
+            )
         else:
-            return
+            # announce/scrape: connection_id(8) + action(4) + transaction_id(4)
+            if data[:8] != CONNECTION_ID:
+                logging.warning("udp bad connection id %s", data[:8].hex())
+                return
+            action, txid = struct.unpack(">II", data[8:16])
+            logging.info("udp action=%d txid=%d len=%d", action, txid, len(data))
+            info_hash = data[16:36]
+            logging.info("udp info_hash=%s", info_hash.hex())
+            if action == 1:
+                response = struct.pack(">IIIII", action, txid, 60, 0, 1)
+            elif action == 2:
+                response = struct.pack(">IIIII", action, txid, 1, 0, 0)
+            else:
+                return
         sock.sendto(response, self.client_address)
 
 

@@ -43,6 +43,7 @@ impl Torrent {
     }
 
     /// aria2@1.37.0 MAN §EXAMPLE › Specify the output file name: indices are 1-based.
+    #[allow(dead_code)] // contract surface for index-out consumers
     pub fn file_at(&self, index: usize) -> Option<&File> {
         self.files.get(index.saturating_sub(1))
     }
@@ -179,6 +180,9 @@ pub fn parse(raw: &[u8]) -> Result<Torrent, Error> {
                 total += length;
                 files.push(File { path, length });
             }
+            if files.is_empty() {
+                return Err(Error::Malformed("files"));
+            }
             (files, total)
         }
     };
@@ -287,5 +291,11 @@ mod tests {
                 0x9b, 0xac, 0xa7, 0x65, 0x86, 0x44, 0x7d
             ]
         );
+    }
+
+    #[test]
+    fn empty_file_list_is_rejected() {
+        let raw = b"d4:infod5:filesle4:name5:empty12:piece lengthi16384e6:pieces0:ee";
+        assert!(parse(raw).is_err());
     }
 }

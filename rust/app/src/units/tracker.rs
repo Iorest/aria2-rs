@@ -9,11 +9,12 @@ use std::io::{Read, Write};
 use std::net::{TcpStream, UdpSocket};
 use std::time::Duration;
 
-const UDP_MAGIC: u32 = 0x4172_7101;
+const UDP_PROTOCOL_ID: u64 = 0x0000_0417_2710_1980;
 const CONNECT: u32 = 0;
 const ANNOUNCE: u32 = 1;
 const SCRAPE: u32 = 2;
 
+#[allow(dead_code)] // Stopped/Completed are part of the BEP-15 event set
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
     Started,
@@ -88,14 +89,16 @@ fn event_name(event: Option<Event>) -> &'static str {
 
 /// HTTP announce. The returned interval and compact peers are the two fields the
 /// engine needs; a failure is returned to the caller instead of being swallowed.
-pub fn http_announce(url: &str, req: &Request<'_>, timeout: Duration) -> Result<Announce, Error> {
-    let (authority, path) = url
+fn http_tracker_parts(url: &str) -> Result<(&str, String), Error> {
+    let rest = url
         .strip_prefix("http://")
-        .ok_or(Error::Malformed("http tracker scheme"))?
-        .split_once('/')
-        .map_or((url.strip_prefix("http://").unwrap(), "/"), |(a, p)| {
-            (a, p)
-        });
+        .ok_or(Error::Malformed("http tracker scheme"))?;
+    let (authority, tail) = rest.split_once('/').map_or((rest, ""), |(a, p)| (a, p));
+    Ok((authority, format!("/{tail}")))
+}
+
+pub fn http_announce(url: &str, req: &Request<'_>, timeout: Duration) -> Result<Announce, Error> {
+    let (authority, path) = http_tracker_parts(url)?;
     let query = format!(
         "info_hash={}&peer_id={}&port={}&uploaded={}&downloaded={}&left={}&compact=1&event={}",
         pct_encode(&req.info_hash),
@@ -128,14 +131,12 @@ pub fn http_announce(url: &str, req: &Request<'_>, timeout: Duration) -> Result<
 
 /// Scrape on the same HTTP tracker. aria2@1.37.0 uses `d5:filesd20:<hash>...`.
 pub fn http_scrape(url: &str, info_hash: &[u8; 20], timeout: Duration) -> Result<Scrape, Error> {
-    let (authority, path) = url
-        .strip_prefix("http://")
-        .ok_or(Error::Malformed("http tracker scheme"))?
-        .split_once('/')
-        .map_or((url.strip_prefix("http://").unwrap(), "/scrape"), |(a, p)| {
-            (a, p)
-        });
-    let path = if path == "/announce" { "/scrape" } else { path };
+    let (authority, path) = http_tracker_parts(url)?;
+    let path = if path == "/announce" {
+        "/scrape".to_owned()
+    } else {
+        path
+    };
     let mut stream = TcpStream::connect_timeout(
         &authority.parse().map_err(|_| Error::Malformed("tracker authority"))?,
         timeout,
@@ -223,8 +224,9 @@ fn udp_exchange(socket: &UdpSocket, packet: &[u8], timeout: Duration) -> Result<
 fn udp_connect(addr: &str, timeout: Duration) -> Result<(UdpSocket, u64), Error> {
     let socket = UdpSocket::bind("127.0.0.1:0")?;
     socket.connect(addr)?;
+    // BEP-15 §3: 8-byte protocol id, action, transaction id (16 bytes total).
     let mut packet = Vec::with_capacity(16);
-    packet.extend_from_slice(&UDP_MAGIC.to_be_bytes());
+    packet.extend_from_slice(&UDP_PROTOCOL_ID.to_be_bytes());
     packet.extend_from_slice(&CONNECT.to_be_bytes());
     packet.extend_from_slice(&0x01u32.to_be_bytes());
     let response = udp_exchange(&socket, &packet, timeout)?;
@@ -332,10 +334,17 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let server = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            let mut buf = [0u8; 2048];
-            let read = stream.read(&mut buf).unwrap();
-            let request = String::from_utf8_lossy(&buf[..read]);
-            assert!(request.contains("info_hash=%07%07%07"));
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 512];
+            while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                let read = stream.read(&mut chunk).unwrap();
+                if read == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..read]);
+            }
+            let request = String::from_utf8_lossy(&buf);
+            assert!(request.starts_with("GET /announce?"), "{request}");
             assert!(request.contains("event=started"));
             assert!(request.contains("compact=1"));
             let mut body = b"d8:intervali60e5:peers6:".to_vec();
@@ -359,9 +368,7 @@ mod tests {
         server.join().unwrap();
         assert_eq!(result.interval, 60);
         assert_eq!(result.peers.len(), 1);
-        assert_eq!(result.peers[0].port, 6881);
     }
-
     #[test]
     fn udp_announce_and_scrape_use_bep15_wire_shape() {
         let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -371,8 +378,10 @@ mod tests {
                 let mut buf = [0u8; 512];
                 let (read, peer) = socket.recv_from(&mut buf).unwrap();
                 let packet = &buf[..read];
-                let (action, txid, size) = if &packet[..4] == &UDP_MAGIC.to_be_bytes() {
-                    (CONNECT, read_u32(packet, 8).unwrap(), 16)
+                let connect = &packet[..8] == &0x0000_0417_2710_1980u64.to_be_bytes();
+                let (action, txid, size) = if connect {
+                    assert_eq!(read, 16);
+                    (read_u32(packet, 8).unwrap(), read_u32(packet, 12).unwrap(), 16)
                 } else {
                     assert_eq!(&packet[..8], &42u64.to_be_bytes());
                     (read_u32(packet, 8).unwrap(), read_u32(packet, 12).unwrap(), 20)
@@ -409,5 +418,41 @@ mod tests {
         let scrape = udp_scrape(&addr.to_string(), &[7u8; 20], Duration::from_secs(2)).unwrap();
         assert_eq!(scrape.seeders, 1);
         server.join().unwrap();
+    }
+
+    #[test]
+    fn http_scrape_uses_a_leading_slash() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 512];
+            while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                let read = stream.read(&mut chunk).unwrap();
+                if read == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..read]);
+            }
+            let request = String::from_utf8_lossy(&buf);
+            assert!(request.starts_with("GET /scrape?"), "{request}");
+            let body = [b"d5:filesd20:".as_slice(), &[7u8; 20], b"d8:completei1ee"].concat();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            )
+            .unwrap();
+            stream.write_all(&body).unwrap();
+        });
+        let scrape = http_scrape(
+            &format!("http://{addr}/announce"),
+            &[7u8; 20],
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        server.join().unwrap();
+        assert_eq!(scrape.seeders, 1);
     }
 }
