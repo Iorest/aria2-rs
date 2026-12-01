@@ -227,11 +227,18 @@ fn report_malformed() {
     eprintln!();
 }
 
+#[derive(Clone, Copy)]
+enum Failure {
+    Checksum,
+    FileExists,
+}
+
 struct Item {
     path: String,
     verified: bool,
     ok: bool,
     renamed: bool,
+    failure: Option<Failure>,
 }
 
 // aria2@1.37.0 src/RequestGroupMan.cc showDownloadResults: mixed success and
@@ -259,17 +266,21 @@ fn report(items: &[Item], memory: Option<&str>) {
     }
     for item in items {
         if !item.ok {
-            // aria2@1.37.0 src/message.h MSG_CHECKSUM_ERROR, errorCode=32.
-            out.push_str(&format!(
-                "{date} {time} [{ERROR}] Checksum error detected. file={}\n",
-                item.path
-            ));
-            out.push('\n');
-            out.push_str(&format!(
-                "{date} {time} [{NOTICE}] Download GID#{full} not complete: {}\n",
-                item.path
-            ));
-            out.push('\n');
+            if matches!(item.failure, Some(Failure::FileExists)) {
+                append_file_exists(&mut out, &item.path, &date, &time, &full);
+            } else {
+                // aria2@1.37.0 src/message.h MSG_CHECKSUM_ERROR, errorCode=32.
+                out.push_str(&format!(
+                    "{date} {time} [{ERROR}] Checksum error detected. file={}\n",
+                    item.path
+                ));
+                out.push('\n');
+                out.push_str(&format!(
+                    "{date} {time} [{NOTICE}] Download GID#{full} not complete: {}\n",
+                    item.path
+                ));
+                out.push('\n');
+            }
             continue;
         }
         if item.renamed {
@@ -315,14 +326,8 @@ fn report(items: &[Item], memory: Option<&str>) {
 
 /// aria2@1.37.0 src/RequestGroup.cc:785, errorCode=13. Neither overwrite nor
 /// auto-renaming was allowed, so aria2 refuses to truncate an existing file.
-fn report_file_exists(path: &str) {
-    let (date, time) = stamp();
-    let (full, short) = gids();
-    let mut out = String::from("\n");
-    out.push_str(&format!(
-        "{date} {time} [{NOTICE}] Downloading 1 item(s)\n"
-    ));
-    out.push('\n');
+/// Appended in entry order by `report`, like every other failure notice.
+fn append_file_exists(out: &mut String, path: &str, date: &str, time: &str, full: &str) {
     out.push_str(&format!("{date} {time} [{ERROR}] Exception caught\n"));
     out.push_str(&format!(
         "Exception: [RequestGroup.cc:785] errorCode=13 File {path} exists, but a control file(*.aria2) does not exist. Download was canceled in order to prevent your file from being truncated to 0. If you are sure to download the file all over again, then delete it or add --allow-overwrite=true option and restart aria2.\n"
@@ -332,13 +337,6 @@ fn report_file_exists(path: &str) {
         "{date} {time} [{NOTICE}] Download GID#{full} not complete: {path}\n"
     ));
     out.push('\n');
-    out.push_str("Download Results:\n");
-    out.push_str("gid   |stat|avg speed  |path/URI\n");
-    out.push_str("======+====+===========+=======================================================\n");
-    out.push_str(&format!("{short}|ERR |n/a|{path}\n"));
-    out.push_str("\nStatus Legend:\n");
-    out.push_str(legend(true));
-    print!("{out}");
 }
 
 /// aria2@1.37.0 src/MetalinkParserStateV4Impl.cc:72 / V3Impl.cc:79 rejects a
@@ -413,37 +411,52 @@ struct Prepared {
     bytes: Vec<u8>,
     ok: bool,
     renamed: bool,
+    failure: Option<Failure>,
 }
 
 /// aria2@1.37.0 `src/download_helper.cc` auto-renaming: `1mib.bin` becomes
 /// `1mib.1.bin`, then `.2`, while the existing file is left untouched.
-fn output_path(path: &str, args: &Args) -> Option<(String, bool)> {
+fn output_path(path: &str, args: &Args) -> Result<(String, bool), String> {
     if args.allow_overwrite || !Path::new(path).exists() {
-        return Some((path.to_owned(), false));
+        return Ok((path.to_owned(), false));
     }
     if !args.auto_renaming {
-        return None;
+        return Err(path.to_owned());
     }
     let target = Path::new(path);
-    let stem = target.file_stem()?.to_string_lossy();
+    let stem = target
+        .file_stem()
+        .ok_or_else(|| path.to_owned())?
+        .to_string_lossy();
     let extension = target
         .extension()
         .map(|ext| format!(".{}", ext.to_string_lossy()))
         .unwrap_or_default();
-    let parent = target.parent()?;
+    let parent = target.parent().ok_or_else(|| path.to_owned())?;
     for n in 1..u32::MAX {
         let candidate = parent.join(format!("{stem}.{n}{extension}"));
         if !candidate.exists() {
-            return Some((candidate.to_string_lossy().into_owned(), true));
+            return Ok((candidate.to_string_lossy().into_owned(), true));
         }
     }
-    None
+    Err(path.to_owned())
 }
 
 /// Fetch and verify without touching disk, so a case this unit declines
 /// cannot leave half-written output behind for the original to re-run.
 fn prepare_entry(entry: &Entry, args: &Args) -> Option<Prepared> {
-    let (path, renamed) = output_path(&join_dir(&args.dir, &entry.name), args)?;
+    let (path, renamed) = match output_path(&join_dir(&args.dir, &entry.name), args) {
+        Ok(value) => value,
+        Err(path) => {
+            return Some(Prepared {
+                path,
+                bytes: Vec::new(),
+                ok: false,
+                renamed: false,
+                failure: Some(Failure::FileExists),
+            });
+        }
+    };
     // Metalink resources are alternate sources for one logical file
     // (Metalink2RequestGroup); try them in priority order.
     let mut resources: Vec<_> = entry.urls.iter().collect();
@@ -468,6 +481,7 @@ fn prepare_entry(entry: &Entry, args: &Args) -> Option<Prepared> {
         bytes,
         ok,
         renamed,
+        failure: if ok { None } else { Some(Failure::Checksum) },
     })
 }
 
@@ -535,18 +549,8 @@ pub fn try_run(argv: &[OsString]) -> Option<ExitCode> {
         return None;
     }
 
-    // Neither overwrite nor auto-renaming is allowed: aria2 refuses to
-    // truncate the existing file (errorCode=13) instead of falling back to
-    // an original invocation whose injected --allow-overwrite=true would.
-    if !args.allow_overwrite
-        && !args.auto_renaming
-        && let Some(entry) = entries
-            .iter()
-            .find(|entry| Path::new(&join_dir(&args.dir, &entry.name)).exists())
-    {
-        report_file_exists(&join_dir(&args.dir, &entry.name));
-        return Some(ExitCode::from(13));
-    }
+    // A target that exists without overwrite/renaming permission is a
+    // per-entry failure (errorCode=13), not a reason to abort the whole run.
     // Metalink2RequestGroup preserves descriptor order; parallel completion
     // only changes notice timing, not the result-table order.
     let prepared: Vec<(Entry, Prepared)> = entries
@@ -555,26 +559,32 @@ pub fn try_run(argv: &[OsString]) -> Option<ExitCode> {
         .collect::<Option<Vec<_>>>()?;
     let mut items = Vec::new();
     for (entry, ready) in &prepared {
-        if let Some(parent) = Path::new(&ready.path).parent() {
-            fs::create_dir_all(parent).ok()?;
-        }
-        fs::write(&ready.path, &ready.bytes).ok()?;
-        if !ready.ok {
-            // EQUIVALENCE E11: a failed verification keeps a resumable .aria2.
-            let _ = crate::engine::write_control_file(
-                &ready.path,
-                ready.bytes.len() as u64,
-                1 << 20,
-            );
+        if !matches!(ready.failure, Some(Failure::FileExists)) {
+            if let Some(parent) = Path::new(&ready.path).parent() {
+                fs::create_dir_all(parent).ok()?;
+            }
+            fs::write(&ready.path, &ready.bytes).ok()?;
+            if !ready.ok {
+                // EQUIVALENCE E11: a failed verification keeps a resumable .aria2.
+                let _ = crate::engine::write_control_file(
+                    &ready.path,
+                    ready.bytes.len() as u64,
+                    1 << 20,
+                );
+            }
         }
         items.push(Item {
             path: ready.path.clone(),
             verified: !entry.hashes.is_empty(),
             ok: ready.ok,
             renamed: ready.renamed,
+            failure: ready.failure,
         });
     }
     report(&items, memory.as_deref());
+    if items.iter().any(|item| matches!(item.failure, Some(Failure::FileExists))) {
+        return Some(ExitCode::from(13));
+    }
     if items.iter().any(|item| !item.ok) {
         return Some(ExitCode::from(32));
     }
@@ -690,7 +700,10 @@ mod tests {
             auto_renaming: false,
             ..Args::default()
         };
-        assert_eq!(output_path(target.to_str().unwrap(), &blocked), None);
+        assert_eq!(
+            output_path(target.to_str().unwrap(), &blocked),
+            Err(target.to_str().unwrap().to_owned())
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 }

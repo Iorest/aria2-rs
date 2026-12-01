@@ -131,6 +131,10 @@
     "sha256": "1b6976e1e09d236731b88375bca7afff9fe6132f40497bc19ff9f4c69c64e189",
     "size": 481
   },
+  "http/two-second-exists.meta4": {
+    "sha256": "b905544b1039fa709566a20942acf7484d56a771789c1782b3a3aa63ef192531",
+    "size": 455
+  },
   "http/web-http.torrent": {
     "sha256": "37a4c3f3c85d786cfc49454459a42cfe3a3f498c94ec914f2b9668d96deb34a6",
     "size": 330
@@ -190,5 +194,9 @@
   "metalink/two-good-first.meta4": {
     "sha256": "1b6976e1e09d236731b88375bca7afff9fe6132f40497bc19ff9f4c69c64e189",
     "size": 481
+  },
+  "metalink/two-second-exists.meta4": {
+    "sha256": "b905544b1039fa709566a20942acf7484d56a771789c1782b3a3aa63ef192531",
+    "size": 455
   }
 }

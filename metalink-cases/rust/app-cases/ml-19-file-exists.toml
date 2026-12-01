@@ -1,4 +1,4 @@
 bin.name = "aria2c"
-args = ["--allow-overwrite=false", "--auto-file-renaming=false", "test-env/fixtures/metalink/single-v4.meta4"]
+args = ["--auto-file-renaming=false", "test-env/fixtures/metalink/single-v4.meta4"]
 status.code = 13
 fs.sandbox = true

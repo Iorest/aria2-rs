@@ -160,6 +160,10 @@ def main():
             "  </file>\n"
         )
     )
+    fixtures["two-second-exists.meta4"] = v4(
+        v4_file("1kib.bin", 1024, ["sha-1"], [f"{BASE}/1kib.bin"])
+        + v4_file("1mib.bin", 1048576, ["sha-1"], [f"{BASE}/1mib.bin"])
+    )
 
     for name, xml in fixtures.items():
         (ML / name).write_text(xml, encoding="utf-8")

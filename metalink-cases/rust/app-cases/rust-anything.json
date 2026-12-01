@@ -6,7 +6,6 @@
     "env/aria2-1.37.0/bin/aria2c",
     "--no-conf",
     "--dir=downloads",
-    "--allow-overwrite=true",
     "--auto-file-renaming=false",
     "--all-proxy=http://127.0.0.1:9",
     "--no-proxy=127.0.0.1,localhost",
@@ -51,6 +50,7 @@
     "ml-17-multi-bad-first",
     "ml-18-auto-rename",
     "ml-19-file-exists",
-    "ml-20-success-first"
+    "ml-20-success-first",
+    "ml-21-multi-file-exists"
   ]
 }

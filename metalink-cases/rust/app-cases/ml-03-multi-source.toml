@@ -1,4 +1,4 @@
 bin.name = "aria2c"
-args = ["test-env/fixtures/metalink/multi-source.meta4"]
+args = ["--allow-overwrite=true", "test-env/fixtures/metalink/multi-source.meta4"]
 status.code = 0
 fs.sandbox = true
