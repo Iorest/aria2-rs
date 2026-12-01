@@ -419,18 +419,29 @@ fn append_eof_warning(out: &mut String, uri: &str, date: &str, time: &str) {
     out.push('\n');
 }
 
-/// aria2@1.37.0 src/HttpSkipResponseCommand.cc:219: a resource answered 404.
+/// aria2@1.37.0 src/HttpSkipResponseCommand.cc:219/240: 404 is a missing
+/// resource (errorCode=3); every other unsuccessful status is errorCode=22.
+fn http_error_code(status: u16) -> u16 {
+    if status == 404 { 3 } else { 22 }
+}
+
 fn append_http_warning(out: &mut String, uri: &str, status: u16, date: &str, time: &str) {
-    let code = if status == 404 { 3 } else { status };
+    let code = http_error_code(status);
     out.push_str(&format!(
         "{date} {time} [{ERROR}] CUID#7 - Download aborted. URI={uri}\n"
     ));
     out.push_str(&format!(
         "Exception: [AbstractCommand.cc:351] errorCode={code} URI={uri}\n"
     ));
-    out.push_str(&format!(
-        "  -> [HttpSkipResponseCommand.cc:219] errorCode={code} Resource not found\n"
-    ));
+    if status == 404 {
+        out.push_str(&format!(
+            "  -> [HttpSkipResponseCommand.cc:219] errorCode={code} Resource not found\n"
+        ));
+    } else {
+        out.push_str(&format!(
+            "  -> [HttpSkipResponseCommand.cc:240] errorCode={code} The response status is not successful. status={status}\n"
+        ));
+    }
     out.push('\n');
 }
 
@@ -629,6 +640,11 @@ fn write_eof_control_file(path: &str, total: u64, completed: u64) -> std::io::Re
     bytes.extend_from_slice(&0u64.to_be_bytes()); // uploadLength
     bytes.extend_from_slice(&(pieces.div_ceil(8) as u32).to_be_bytes());
     bytes.resize(bytes.len() + pieces.div_ceil(8) as usize, 0); // bitfield
+    if completed == 0 {
+        // aria2@1.37.0 writes no in-flight entry when nothing was received.
+        bytes.extend_from_slice(&0u32.to_be_bytes());
+        return std::fs::write(format!("{path}.aria2"), bytes);
+    }
     bytes.extend_from_slice(&1u32.to_be_bytes()); // one in-flight piece
     bytes.extend_from_slice(&0u32.to_be_bytes()); // piece index
     bytes.extend_from_slice(&(piece_length as u32).to_be_bytes());
@@ -911,7 +927,7 @@ pub fn try_run(argv: &[OsString]) -> Option<ExitCode> {
             Some(Failure::Eof(_)) => Some(1),
             Some(Failure::InvalidRange { .. }) => Some(8),
             Some(Failure::Checksum) => Some(32),
-            Some(Failure::Http { .. }) => Some(3),
+            Some(Failure::Http { status, .. }) => Some(http_error_code(*status) as u8),
             None => None,
         });
     if let Some(code) = code {
@@ -1046,5 +1062,12 @@ mod tests {
         assert!(http_error_status(404));
         assert!(!http_error_status(302));
         assert!(!http_error_status(500));
+    }
+
+    #[test]
+    fn http_status_maps_to_aria2_error_code() {
+        assert_eq!(http_error_code(404), 3);
+        assert_eq!(http_error_code(403), 22);
+        assert_eq!(http_error_code(410), 22);
     }
 }

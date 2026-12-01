@@ -58,6 +58,13 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 self.wfile.write(body)
             return
 
+        # Any other fixed status for Metalink 4xx cases: empty body.
+        if len(parts) == 2 and parts[0] == "status" and parts[1].isdigit():
+            self.send_response(int(parts[1]))
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
         # Truncating endpoint: full Content-Length, N bytes, then disconnect.
         if len(parts) == 3 and parts[0] == "trunc" and parts[2].isdigit():
             target = os.path.join(FIXTURES, os.path.basename(parts[1]))

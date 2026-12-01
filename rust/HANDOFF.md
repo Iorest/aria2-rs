@@ -42,3 +42,4 @@
 - `fetch_bytes` 对每个 resource 整块读入内存、无上限；当前夹具最大 1 MiB，大文件吞吐未在等价性 gate 内验证。
 - `prepare_entry` 先把所有 entry 的字节取回内存再统一落盘，峰值内存为全部条目之和；当前夹具 ≤1 MiB，多条目大文件场景未验证。
 - Metalink resource 返回 1xx/3xx/5xx 时前门回落原版（3xx 由原版跟随 `Location`，避免把空 body 当内容）；`test-env/httpserver.py` 提供 `/redirect/<file>` 端点便于后续补录 302 用例。本地录制机的 18080 被另一工作区的服务器占用，本轮未把 302 用例写进 `metalink-cases/`；CI G4 阈值 5.0%（当前 1/29=3.4%）可捕获新增回落，`rust/app` 单测 `redirect_status_is_not_promoted_to_content` 钉住状态码分类。
+- 非 404 的 4xx 按 aria2 规律映射到 errorCode=22 + `The response status is not successful. status=N`（`HttpSkipResponseCommand.cc:240`），`http_status_maps_to_aria2_error_code` 单测钉住；0 字节 EOF 控制文件不写 in-flight 条目（39 字节）。本轮又因本机 18080 被另一工作区服务器占用，403/0 字节两条未写入 `metalink-cases/`；`test-env/httpserver.py` 已提供 `/status/<code>` 端点供后续补录，G4 5.0% 与单测覆盖当前修复。
