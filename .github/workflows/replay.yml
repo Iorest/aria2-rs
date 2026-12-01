@@ -135,7 +135,7 @@ jobs:
           }'
 
 
-      - name: G4 - Metalink fallback below stage-4 BT baseline 15.4%
+      - name: G4 - Metalink fallback stays at the recorded 1/29 baseline
         run: |
           fb=$(sed -n 's/^Fallback rate: [0-9.]*% (\([0-9]*\)\/[0-9]*.*/\1/p' metalink-cases/rust/app-cases/replay-report.md)
           total=$(sed -n 's/^Fallback rate: [0-9.]*% ([0-9]*\/\([0-9]*\).*/\1/p' metalink-cases/rust/app-cases/replay-report.md)
@@ -144,7 +144,7 @@ jobs:
           awk -v fb="$fb" -v total="$total" 'BEGIN {
             rate = 100 * fb / total
             printf "metalink fallback=%.1f%% (%d/%d)\n", rate, fb, total
-            if (rate >= 15.4) exit 1
+            if (rate >= 5.0) exit 1
           }'
 
       - name: GID mapping comparator (EQUIVALENCE N1)

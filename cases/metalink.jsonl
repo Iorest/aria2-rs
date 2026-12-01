@@ -24,3 +24,6 @@
 {"name":"ml-24-mixed-failures","args":["--allow-overwrite=true","-j1","test-env/fixtures/metalink/mixed-eof-checksum.meta4"]}
 {"name":"ml-25-same-host-no-fallback","args":["--allow-overwrite=true","test-env/fixtures/metalink/same-host-no-fallback.meta4"]}
 {"name":"ml-26-all-sources-truncated","args":["--allow-overwrite=true","test-env/fixtures/metalink/all-truncated.meta4"]}
+{"name":"ml-27-all-404","args":["--allow-overwrite=true","test-env/fixtures/metalink/all-404.meta4"]}
+{"name":"ml-28-no-size-truncated","args":["--allow-overwrite=true","test-env/fixtures/metalink/no-size-truncated.meta4"]}
+{"name":"ml-29-404-then-switch","args":["--allow-overwrite=true","test-env/fixtures/metalink/404-then-switch.meta4"]}

@@ -167,7 +167,11 @@ fn descriptor(path: &str, args: &Args) -> Option<(Vec<u8>, Option<String>)> {
     if Path::new(path).is_file() {
         return Some((fs::read(path).ok()?, None));
     }
-    let body = fetch_bytes(path, args.ca.as_deref())?.body;
+    let fetched = fetch_bytes(path, args.ca.as_deref())?;
+    if fetched.status != 200 && fetched.status != 206 {
+        return None;
+    }
+    let body = fetched.body;
     let name = path.rsplit('/').next().unwrap_or(path).to_owned();
     Some((body, Some(name)))
 }
@@ -232,11 +236,18 @@ enum Failure {
     Checksum,
     FileExists,
     Eof(String),
+    Http { uri: String, status: u16 },
     InvalidRange {
         uri: String,
         request: String,
         response: String,
     },
+}
+
+#[derive(Clone)]
+enum Warning {
+    Eof(String),
+    Http(String, u16),
 }
 
 struct Item {
@@ -245,7 +256,7 @@ struct Item {
     ok: bool,
     renamed: bool,
     failure: Option<Failure>,
-    warnings: Vec<String>,
+    warnings: Vec<Warning>,
     gid_full: String,
     gid_short: String,
 }
@@ -274,12 +285,22 @@ fn report(items: &[Item], memory: Option<&str>) {
         out.push('\n');
     }
     for item in items {
-        for uri in &item.warnings {
-            // A terminal EOF already prints its own notice; do not double it.
-            if matches!(&item.failure, Some(Failure::Eof(failed)) if failed == uri) {
-                continue;
+        for warning in &item.warnings {
+            // A terminal failure already prints its own notice; do not double it.
+            match warning {
+                Warning::Eof(uri) => {
+                    if matches!(&item.failure, Some(Failure::Eof(failed)) if failed == uri) {
+                        continue;
+                    }
+                    append_eof_warning(&mut out, uri, &date, &time);
+                }
+                Warning::Http(uri, status) => {
+                    if matches!(&item.failure, Some(Failure::Http { uri: failed, .. }) if failed == uri) {
+                        continue;
+                    }
+                    append_http_warning(&mut out, uri, *status, &date, &time);
+                }
             }
-            append_eof_warning(&mut out, uri, &date, &time);
         }
         if !item.ok {
             match &item.failure {
@@ -288,6 +309,17 @@ fn report(items: &[Item], memory: Option<&str>) {
                 }
                 Some(Failure::Eof(uri)) => {
                     append_eof(&mut out, &item.path, uri, &date, &time, &item.gid_full);
+                }
+                Some(Failure::Http { uri, status }) => {
+                    append_http_failure(
+                        &mut out,
+                        uri,
+                        *status,
+                        &item.path,
+                        &date,
+                        &time,
+                        &item.gid_full,
+                    );
                 }
                 Some(Failure::InvalidRange {
                     uri,
@@ -384,6 +416,37 @@ fn append_eof_warning(out: &mut String, uri: &str, date: &str, time: &str) {
         "{date} {time} [{ERROR}] CUID#7 - Download aborted. URI={uri}\n"
     ));
     out.push_str("Exception: [DownloadCommand.cc:234] errorCode=1 Got EOF from the server.\n");
+    out.push('\n');
+}
+
+/// aria2@1.37.0 src/HttpSkipResponseCommand.cc:219: a resource answered 404.
+fn append_http_warning(out: &mut String, uri: &str, status: u16, date: &str, time: &str) {
+    let code = if status == 404 { 3 } else { status };
+    out.push_str(&format!(
+        "{date} {time} [{ERROR}] CUID#7 - Download aborted. URI={uri}\n"
+    ));
+    out.push_str(&format!(
+        "Exception: [AbstractCommand.cc:351] errorCode={code} URI={uri}\n"
+    ));
+    out.push_str(&format!(
+        "  -> [HttpSkipResponseCommand.cc:219] errorCode={code} Resource not found\n"
+    ));
+    out.push('\n');
+}
+
+fn append_http_failure(
+    out: &mut String,
+    uri: &str,
+    status: u16,
+    path: &str,
+    date: &str,
+    time: &str,
+    full: &str,
+) {
+    append_http_warning(out, uri, status, date, time);
+    out.push_str(&format!(
+        "{date} {time} [{NOTICE}] Download GID#{full} not complete: {path}\n"
+    ));
     out.push('\n');
 }
 
@@ -510,7 +573,7 @@ struct Prepared {
     ok: bool,
     renamed: bool,
     failure: Option<Failure>,
-    warnings: Vec<String>,
+    warnings: Vec<Warning>,
 }
 
 /// aria2@1.37.0 `src/download_helper.cc` auto-renaming: `1mib.bin` becomes
@@ -589,18 +652,18 @@ fn prepare_entry(entry: &Entry, args: &Args) -> Option<Prepared> {
         }
     };
     // Metalink resources are alternate sources for one logical file. aria2
-    // keeps a usedHosts set: after a source on a host fails, another resource
-    // on that same host is not tried; a different host is tried with a Range
-    // resume from the partial bytes already received.
+    // keeps a usedHosts set: after an EOF on a host another resource on that
+    // host is skipped, while a different host is resumed with Range from the
+    // bytes already received. HTTP errors do not mark a host as used.
     let mut resources: Vec<_> = entry.urls.iter().collect();
     resources.sort_by_key(|url| url.priority.unwrap_or(0));
-    let total = entry.size.unwrap_or(0);
-    let mut warnings = Vec::new();
+    let mut total = entry.size.unwrap_or(0);
+    let mut warnings: Vec<Warning> = Vec::new();
     let mut used_hosts: Vec<String> = Vec::new();
-    let mut bytes = Vec::new();
-    let mut last_eof = None;
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut last_eof: Option<String> = None;
     let mut complete = false;
-    let mut failure = None;
+    let mut failure: Option<Failure> = None;
     for resource in resources {
         let host = host_of(&resource.url);
         if used_hosts.contains(&host) {
@@ -610,8 +673,15 @@ fn prepare_entry(entry: &Entry, args: &Args) -> Option<Prepared> {
             let Some(result) = fetch_bytes(&resource.url, args.ca.as_deref()) else {
                 continue;
             };
+            if result.status >= 400 {
+                warnings.push(Warning::Http(resource.url.clone(), result.status));
+                continue;
+            }
             if result.eof {
-                warnings.push(resource.url.clone());
+                if total == 0 {
+                    total = result.content_length.unwrap_or(0);
+                }
+                warnings.push(Warning::Eof(resource.url.clone()));
                 last_eof = Some(resource.url.clone());
                 bytes = result.body;
                 used_hosts.push(host);
@@ -622,6 +692,19 @@ fn prepare_entry(entry: &Entry, args: &Args) -> Option<Prepared> {
             break;
         }
         let done = bytes.len() as u64;
+        if total == 0 {
+            // No declared size: a fresh full GET is the only safe resume.
+            let Some(result) = fetch_bytes(&resource.url, args.ca.as_deref()) else {
+                continue;
+            };
+            if result.status >= 400 {
+                warnings.push(Warning::Http(resource.url.clone(), result.status));
+                continue;
+            }
+            bytes = result.body;
+            complete = true;
+            break;
+        }
         if total <= done {
             complete = true;
             break;
@@ -643,13 +726,29 @@ fn prepare_entry(entry: &Entry, args: &Args) -> Option<Prepared> {
         });
         break;
     }
-    if failure.is_some() || !complete {
+    if failure.is_none() && !complete {
+        if warnings.is_empty() {
+            // Nothing was received at all: let the original diagnose it.
+            return None;
+        }
+        failure = match last_eof {
+            Some(uri) => Some(Failure::Eof(uri)),
+            None => match warnings.last() {
+                Some(Warning::Http(uri, status)) => Some(Failure::Http {
+                    uri: uri.clone(),
+                    status: *status,
+                }),
+                _ => None,
+            },
+        };
+    }
+    if let Some(failure) = failure {
         return Some(Prepared {
             path,
             bytes,
             ok: false,
             renamed: false,
-            failure: Some(failure.unwrap_or_else(|| Failure::Eof(last_eof.unwrap_or_default()))),
+            failure: Some(failure),
             warnings,
         });
     }
@@ -762,6 +861,13 @@ pub fn try_run(argv: &[OsString]) -> Option<ExitCode> {
                     let total = entry.size.unwrap_or(ready.bytes.len() as u64);
                     let _ = write_eof_control_file(&ready.path, total, ready.bytes.len() as u64);
                 }
+                Some(Failure::Http { .. }) => {
+                    let _ = crate::engine::write_control_file(
+                        &ready.path,
+                        entry.size.unwrap_or(ready.bytes.len() as u64),
+                        1 << 20,
+                    );
+                }
                 _ => {}
             }
         }
@@ -788,6 +894,7 @@ pub fn try_run(argv: &[OsString]) -> Option<ExitCode> {
             Some(Failure::Eof(_)) => Some(1),
             Some(Failure::InvalidRange { .. }) => Some(8),
             Some(Failure::Checksum) => Some(32),
+            Some(Failure::Http { .. }) => Some(3),
             None => None,
         });
     if let Some(code) = code {

@@ -56,6 +56,9 @@
     "ml-23-multi-eof-fallback",
     "ml-24-mixed-failures",
     "ml-25-same-host-no-fallback",
-    "ml-26-all-sources-truncated"
+    "ml-26-all-sources-truncated",
+    "ml-27-all-404",
+    "ml-28-no-size-truncated",
+    "ml-29-404-then-switch"
   ]
 }

@@ -493,19 +493,20 @@ fn request(uri: &str, range: Option<(u64, u64)>, ca: Option<&str>) -> std::io::R
 /// so the front door can fall back to the original. `eof` flags a body that
 /// ended before the advertised Content-Length (aria2 errorCode=1).
 pub(crate) struct RawBytes {
+    pub status: u16,
+    pub content_length: Option<u64>,
     pub body: Vec<u8>,
     pub eof: bool,
 }
 
 pub(crate) fn fetch_bytes(uri: &str, ca: Option<&str>) -> Option<RawBytes> {
     let response = request(uri, None, ca).ok()?;
-    if response.status != 200 && response.status != 206 {
-        return None;
-    }
     let eof = response
         .content_length
         .is_some_and(|len| len > response.body.len() as u64);
     Some(RawBytes {
+        status: response.status,
+        content_length: response.content_length,
         body: response.body,
         eof,
     })

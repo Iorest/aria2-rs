@@ -218,6 +218,32 @@ def main():
         "  </file>\n"
         "</metalink>\n"
     )
+    fixtures["all-404.meta4"] = (
+        "<?xml version='1.0' encoding='UTF-8'?>\n"
+        f"<metalink xmlns='{V4_NS}'>\n"
+        "  <file name='gone.bin'><size>1024</size>\n"
+        f"    <url>{BASE}/missing.bin</url>\n"
+        "  </file>\n"
+        "</metalink>\n"
+    )
+    fixtures["no-size-truncated.meta4"] = (
+        "<?xml version='1.0' encoding='UTF-8'?>\n"
+        f"<metalink xmlns='{V4_NS}'>\n"
+        "  <file name='nosize.bin'>\n"
+        f"    <url priority='1'>{BASE}/trunc/1mib.bin/524288</url>\n"
+        "    <url priority='2'>http://localhost:18080/1mib.bin</url>\n"
+        "  </file>\n"
+        "</metalink>\n"
+    )
+    fixtures["404-then-switch.meta4"] = (
+        "<?xml version='1.0' encoding='UTF-8'?>\n"
+        f"<metalink xmlns='{V4_NS}'>\n"
+        "  <file name='multi.bin'><size>1048576</size>\n"
+        f"    <url priority='1'>{BASE}/missing.bin</url>\n"
+        f"    <url priority='2'>{BASE}/1mib.bin</url>\n"
+        "  </file>\n"
+        "</metalink>\n"
+    )
 
     for name, xml in fixtures.items():
         (ML / name).write_text(xml, encoding="utf-8")
