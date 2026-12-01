@@ -164,6 +164,15 @@ def main():
         v4_file("1kib.bin", 1024, ["sha-1"], [f"{BASE}/1kib.bin"])
         + v4_file("1mib.bin", 1048576, ["sha-1"], [f"{BASE}/1mib.bin"])
     )
+    fixtures["truncated-eof.meta4"] = (
+        "<?xml version='1.0' encoding='UTF-8'?>\n"
+        f"<metalink xmlns='{V4_NS}'>\n"
+        "  <file name='truncated.bin'>\n"
+        "    <size>1048576</size>\n"
+        f"    <url>{BASE}/trunc/1mib.bin/524288</url>\n"
+        "  </file>\n"
+        "</metalink>\n"
+    )
 
     for name, xml in fixtures.items():
         (ML / name).write_text(xml, encoding="utf-8")

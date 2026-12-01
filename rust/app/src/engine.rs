@@ -490,13 +490,25 @@ fn request(uri: &str, range: Option<(u64, u64)>, ca: Option<&str>) -> std::io::R
 
 /// One GET without Range, used by the Metalink unit for both the descriptor
 /// XML and each resource. `None` means "not our protocol or not reachable",
-/// so the front door can fall back to the original.
-pub(crate) fn fetch_bytes(uri: &str, ca: Option<&str>) -> Option<Vec<u8>> {
+/// so the front door can fall back to the original. `eof` flags a body that
+/// ended before the advertised Content-Length (aria2 errorCode=1).
+pub(crate) struct RawBytes {
+    pub body: Vec<u8>,
+    pub eof: bool,
+}
+
+pub(crate) fn fetch_bytes(uri: &str, ca: Option<&str>) -> Option<RawBytes> {
     let response = request(uri, None, ca).ok()?;
     if response.status != 200 && response.status != 206 {
         return None;
     }
-    Some(response.body)
+    let eof = response
+        .content_length
+        .is_some_and(|len| len > response.body.len() as u64);
+    Some(RawBytes {
+        body: response.body,
+        eof,
+    })
 }
 
 fn total_length(uri: &str, ca: Option<&str>) -> std::io::Result<u64> {

@@ -19,3 +19,4 @@
 {"name":"ml-19-file-exists","args":["--auto-file-renaming=false","test-env/fixtures/metalink/single-v4.meta4"]}
 {"name":"ml-20-success-first","args":["--allow-overwrite=true","-j1","test-env/fixtures/metalink/two-good-first.meta4"]}
 {"name":"ml-21-multi-file-exists","args":["-j1","--allow-overwrite=false","--auto-file-renaming=false","test-env/fixtures/metalink/two-second-exists.meta4"]}
+{"name":"ml-22-truncated-eof","args":["test-env/fixtures/metalink/truncated-eof.meta4"]}

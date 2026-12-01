@@ -167,7 +167,7 @@ fn descriptor(path: &str, args: &Args) -> Option<(Vec<u8>, Option<String>)> {
     if Path::new(path).is_file() {
         return Some((fs::read(path).ok()?, None));
     }
-    let body = fetch_bytes(path, args.ca.as_deref())?;
+    let body = fetch_bytes(path, args.ca.as_deref())?.body;
     let name = path.rsplit('/').next().unwrap_or(path).to_owned();
     Some((body, Some(name)))
 }
@@ -227,10 +227,11 @@ fn report_malformed() {
     eprintln!();
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Failure {
     Checksum,
     FileExists,
+    Eof(String),
 }
 
 struct Item {
@@ -266,20 +267,26 @@ fn report(items: &[Item], memory: Option<&str>) {
     }
     for item in items {
         if !item.ok {
-            if matches!(item.failure, Some(Failure::FileExists)) {
-                append_file_exists(&mut out, &item.path, &date, &time, &full);
-            } else {
-                // aria2@1.37.0 src/message.h MSG_CHECKSUM_ERROR, errorCode=32.
-                out.push_str(&format!(
-                    "{date} {time} [{ERROR}] Checksum error detected. file={}\n",
-                    item.path
-                ));
-                out.push('\n');
-                out.push_str(&format!(
-                    "{date} {time} [{NOTICE}] Download GID#{full} not complete: {}\n",
-                    item.path
-                ));
-                out.push('\n');
+            match &item.failure {
+                Some(Failure::FileExists) => {
+                    append_file_exists(&mut out, &item.path, &date, &time, &full);
+                }
+                Some(Failure::Eof(uri)) => {
+                    append_eof(&mut out, &item.path, uri, &date, &time, &full);
+                }
+                _ => {
+                    // aria2@1.37.0 src/message.h MSG_CHECKSUM_ERROR, errorCode=32.
+                    out.push_str(&format!(
+                        "{date} {time} [{ERROR}] Checksum error detected. file={}\n",
+                        item.path
+                    ));
+                    out.push('\n');
+                    out.push_str(&format!(
+                        "{date} {time} [{NOTICE}] Download GID#{full} not complete: {}\n",
+                        item.path
+                    ));
+                    out.push('\n');
+                }
             }
             continue;
         }
@@ -332,6 +339,20 @@ fn append_file_exists(out: &mut String, path: &str, date: &str, time: &str, full
     out.push_str(&format!(
         "Exception: [RequestGroup.cc:785] errorCode=13 File {path} exists, but a control file(*.aria2) does not exist. Download was canceled in order to prevent your file from being truncated to 0. If you are sure to download the file all over again, then delete it or add --allow-overwrite=true option and restart aria2.\n"
     ));
+    out.push('\n');
+    out.push_str(&format!(
+        "{date} {time} [{NOTICE}] Download GID#{full} not complete: {path}\n"
+    ));
+    out.push('\n');
+}
+
+/// aria2@1.37.0 src/DownloadCommand.cc, errorCode=1: the server closed before
+/// the advertised Content-Length was satisfied. N11 normalizes the src line.
+fn append_eof(out: &mut String, path: &str, uri: &str, date: &str, time: &str, full: &str) {
+    out.push_str(&format!(
+        "{date} {time} [{ERROR}] CUID#7 - Download aborted. URI={uri}\n"
+    ));
+    out.push_str("Exception: [DownloadCommand.cc:234] errorCode=1 Got EOF from the server.\n");
     out.push('\n');
     out.push_str(&format!(
         "{date} {time} [{NOTICE}] Download GID#{full} not complete: {path}\n"
@@ -442,6 +463,37 @@ fn output_path(path: &str, args: &Args) -> Result<(String, bool), String> {
     Err(path.to_owned())
 }
 
+/// aria2@1.37.0 src/DefaultBtProgressInfoFile.cc:111 save(), including the
+/// in-flight piece entry left behind by an EOF. N7 compares parsed fields.
+fn write_eof_control_file(path: &str, total: u64, completed: u64) -> std::io::Result<()> {
+    const BLOCK: u64 = 16 * 1024;
+    let piece_length = total.max(1);
+    let pieces = total.div_ceil(piece_length).max(1);
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&[0x00, 0x01]);
+    bytes.extend_from_slice(&0u32.to_be_bytes()); // extension: non-BT
+    bytes.extend_from_slice(&0u32.to_be_bytes()); // infoHashLength
+    bytes.extend_from_slice(&(piece_length as u32).to_be_bytes());
+    bytes.extend_from_slice(&total.to_be_bytes());
+    bytes.extend_from_slice(&0u64.to_be_bytes()); // uploadLength
+    bytes.extend_from_slice(&(pieces.div_ceil(8) as u32).to_be_bytes());
+    bytes.resize(bytes.len() + pieces.div_ceil(8) as usize, 0); // bitfield
+    bytes.extend_from_slice(&1u32.to_be_bytes()); // one in-flight piece
+    bytes.extend_from_slice(&0u32.to_be_bytes()); // piece index
+    bytes.extend_from_slice(&(piece_length as u32).to_be_bytes());
+    let block_bits = piece_length.div_ceil(BLOCK * 8) as usize;
+    bytes.extend_from_slice(&(block_bits as u32).to_be_bytes());
+    let mut bitfield = vec![0u8; block_bits];
+    for block in 0..(completed / BLOCK) {
+        let block = block as usize;
+        if block / 8 < block_bits {
+            bitfield[block / 8] |= 0x80 >> (block % 8);
+        }
+    }
+    bytes.extend_from_slice(&bitfield);
+    std::fs::write(format!("{path}.aria2"), bytes)
+}
+
 /// Fetch and verify without touching disk, so a case this unit declines
 /// cannot leave half-written output behind for the original to re-run.
 fn prepare_entry(entry: &Entry, args: &Args) -> Option<Prepared> {
@@ -458,17 +510,28 @@ fn prepare_entry(entry: &Entry, args: &Args) -> Option<Prepared> {
         }
     };
     // Metalink resources are alternate sources for one logical file
-    // (Metalink2RequestGroup); try them in priority order.
+    // (Metalink2RequestGroup); try them in priority order. A body that ends
+    // before Content-Length is an errorCode=1 EOF, not a completed download.
     let mut resources: Vec<_> = entry.urls.iter().collect();
     resources.sort_by_key(|url| url.priority.unwrap_or(0));
-    let mut bytes = None;
+    let mut fetched = None;
     for resource in resources {
-        if let Some(body) = fetch_bytes(&resource.url, args.ca.as_deref()) {
-            bytes = Some(body);
+        if let Some(result) = fetch_bytes(&resource.url, args.ca.as_deref()) {
+            fetched = Some((result, resource.url.clone()));
             break;
         }
     }
-    let bytes = bytes?;
+    let (result, uri) = fetched?;
+    if result.eof {
+        return Some(Prepared {
+            path,
+            bytes: result.body,
+            ok: false,
+            renamed: false,
+            failure: Some(Failure::Eof(uri)),
+        });
+    }
+    let bytes = result.body;
     let mut ok = true;
     for hash in &entry.hashes {
         if !checksum_matches(&hash.kind, &hash.value, &bytes)? {
@@ -564,13 +627,20 @@ pub fn try_run(argv: &[OsString]) -> Option<ExitCode> {
                 fs::create_dir_all(parent).ok()?;
             }
             fs::write(&ready.path, &ready.bytes).ok()?;
-            if !ready.ok {
-                // EQUIVALENCE E11: a failed verification keeps a resumable .aria2.
-                let _ = crate::engine::write_control_file(
-                    &ready.path,
-                    ready.bytes.len() as u64,
-                    1 << 20,
-                );
+            match &ready.failure {
+                Some(Failure::Checksum) => {
+                    // EQUIVALENCE E11: a failed verification keeps a resumable .aria2.
+                    let _ = crate::engine::write_control_file(
+                        &ready.path,
+                        ready.bytes.len() as u64,
+                        1 << 20,
+                    );
+                }
+                Some(Failure::Eof(_)) => {
+                    let total = entry.size.unwrap_or(ready.bytes.len() as u64);
+                    let _ = write_eof_control_file(&ready.path, total, ready.bytes.len() as u64);
+                }
+                _ => {}
             }
         }
         items.push(Item {
@@ -578,12 +648,18 @@ pub fn try_run(argv: &[OsString]) -> Option<ExitCode> {
             verified: !entry.hashes.is_empty(),
             ok: ready.ok,
             renamed: ready.renamed,
-            failure: ready.failure,
+            failure: ready.failure.clone(),
         });
     }
     report(&items, memory.as_deref());
     if items.iter().any(|item| matches!(item.failure, Some(Failure::FileExists))) {
         return Some(ExitCode::from(13));
+    }
+    if items
+        .iter()
+        .any(|item| matches!(item.failure, Some(Failure::Eof(_))))
+    {
+        return Some(ExitCode::from(1));
     }
     if items.iter().any(|item| !item.ok) {
         return Some(ExitCode::from(32));
