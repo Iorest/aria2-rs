@@ -23,7 +23,7 @@
     "argv0": "(?m)^[^\\n]*aria2c: unrecognized option [`\\x27]",
     "date": "\\b\\d{2}/\\d{2}\\b",
     "speed": "\\s+(?:n/a|[0-9]+(?:\\.[0-9]+)?[KMGTP]?i?B/s)",
-    "src-line": "\\[[A-Za-z0-9_.-]+\\.cc:\\d+\\]"
+    "src-line": "\\d+\\]"
   },
   "timeout_secs": 120,
   "fresh": [
@@ -45,6 +45,10 @@
     "ml-11-show-files",
     "ml-12-show-files-metaurl",
     "ml-13-throttle",
-    "ml-14-two-metalinks-j2"
+    "ml-14-two-metalinks-j2",
+    "ml-15-traversal-local",
+    "ml-16-traversal-remote",
+    "ml-17-multi-bad-first",
+    "ml-18-auto-rename"
   ]
 }

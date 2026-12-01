@@ -74,6 +74,27 @@ impl std::fmt::Display for ParseError {
 
 impl std::error::Error for ParseError {}
 
+
+/// aria2@1.37.0 `src/util.cc:2162 detectDirTraversal` plus the empty-name
+/// check in `src/MetalinkParserStateV4Impl.cc:72` / V3Impl.cc:79. A name that
+/// fails this check makes aria2 reject the whole descriptor (errorCode=20).
+pub fn bad_file_name(name: &str) -> bool {
+    name.is_empty()
+        || name
+            .chars()
+            .any(|c| (c as u32) <= 0x1f || c == '\u{7f}')
+        || name == "."
+        || name == ".."
+        || name.starts_with('/')
+        || name.starts_with("./")
+        || name.starts_with("../")
+        || name.contains("/../")
+        || name.contains("/./")
+        || name.ends_with('/')
+        || name.ends_with("/.")
+        || name.ends_with("/..")
+}
+
 enum Field {
     Name,
     Size,
@@ -268,5 +289,18 @@ mod tests {
     fn rejects_truncated_xml() {
         let xml = b"<?xml version='1.0'?><metalink xmlns='urn:ietf:params:xml:ns:metalink'><file name='x'";
         assert_eq!(parse(xml).unwrap_err(), ParseError::Malformed);
+    }
+
+    #[test]
+    fn rejects_directory_traversal_names() {
+        for bad in [
+            "", ".", "..", "/abs", "./x", "../escaped.bin", "../../pwned.bin",
+            "sub/../x", "sub/./x", "x/", "x/.", "x/..", "a\u{0001}b", "a\u{007f}b",
+        ] {
+            assert!(bad_file_name(bad), "must reject {bad:?}");
+        }
+        for good in ["1kib.bin", "sub/1kib.bin", "a b.bin", "a&b.bin"] {
+            assert!(!bad_file_name(good), "must accept {good:?}");
+        }
     }
 }

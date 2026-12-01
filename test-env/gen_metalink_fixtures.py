@@ -25,8 +25,14 @@ def pattern(size):
 
 
 def digest(name, kind):
-    basename = Path(name).name
-    data = pattern({"1kib.bin": 1024, "1mib.bin": 1024 * 1024, "empty.bin": 0}[basename])
+    sizes = {
+        "1kib.bin": 1024,
+        "1mib.bin": 1024 * 1024,
+        "empty.bin": 0,
+        "escaped.bin": 1024,
+        "pwned.bin": 1024,
+    }
+    data = pattern(sizes[Path(name).name])
     algorithm = kind.replace("-", "")
     return getattr(hashlib, algorithm)(data).hexdigest()
 
@@ -124,6 +130,25 @@ def main():
             extra="    <metaurl mediatype='torrent'>"
             f"{BASE}/web.torrent</metaurl>\n",
         )
+    )
+
+    # Review blockers: a traversal name must be rejected by the parser, and a
+    # checksum failure in one entry must not cancel the other entries.
+    fixtures["traversal-local.meta4"] = v4(
+        v4_file("../escaped.bin", 1024, ["sha-1"], [f"{BASE}/1kib.bin"])
+    )
+    fixtures["traversal-remote.meta4"] = v4(
+        v4_file("../../pwned.bin", 1024, ["sha-1"], [f"{BASE}/1kib.bin"])
+    )
+    fixtures["two-bad-first.meta4"] = v4(
+        (
+            "  <file name='1kib.bin'>\n"
+            "    <size>1024</size>\n"
+            "    <hash type='sha-256'>0000000000000000000000000000000000000000000000000000000000000000</hash>\n"
+            f"    <url>{BASE}/1kib.bin</url>\n"
+            "  </file>\n"
+        )
+        + v4_file("1mib.bin", 1048576, ["sha-1"], [f"{BASE}/1mib.bin"])
     )
 
     for name, xml in fixtures.items():

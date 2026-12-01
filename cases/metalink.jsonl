@@ -11,4 +11,8 @@
 {"name":"ml-11-show-files","args":["-S","test-env/fixtures/metalink/two-files.meta4"]}
 {"name":"ml-12-show-files-metaurl","args":["-S","test-env/fixtures/metalink/metaurl.meta4"]}
 {"name":"ml-13-throttle","args":["--max-download-limit=100K","test-env/fixtures/metalink/single-v4.meta4"]}
-{"name":"ml-14-two-metalinks-j2","args":["-j2","test-env/fixtures/metalink/single-v4.meta4","test-env/fixtures/metalink/single-v3.metalink"]}
+{"name":"ml-14-two-metalinks-j2","args":["-j2","test-env/fixtures/metalink/single-v3.metalink","test-env/fixtures/metalink/single-v4.meta4"]}
+{"name":"ml-15-traversal-local","args":["test-env/fixtures/metalink/traversal-local.meta4"]}
+{"name":"ml-16-traversal-remote","args":["--follow-metalink=mem","http://127.0.0.1:18080/traversal-remote.meta4"]}
+{"name":"ml-17-multi-bad-first","args":["test-env/fixtures/metalink/two-bad-first.meta4"]}
+{"name":"ml-18-auto-rename","args":["--allow-overwrite=false","--auto-file-renaming=true","test-env/fixtures/metalink/single-v4.meta4"]}

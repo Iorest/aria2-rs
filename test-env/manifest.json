@@ -111,6 +111,18 @@
     "sha256": "7daca2095d0438260fa849183dfc67faa459fdf4936e1bc91eec6b281b27e4c2",
     "size": 65536
   },
+  "http/traversal-local.meta4": {
+    "sha256": "8d0b7ee719b83a7810178fa578efc0523dac371453c53b3c3d86425168285b3c",
+    "size": 283
+  },
+  "http/traversal-remote.meta4": {
+    "sha256": "a186904b7d0f844745d3c6c037751a1bec320b879b1f7cf2ed099c9dcff959f1",
+    "size": 284
+  },
+  "http/two-bad-first.meta4": {
+    "sha256": "11afd8427a374155260b38853860de778a20aaaf92cd59e5f1318bb42ef730eb",
+    "size": 481
+  },
   "http/two-files.meta4": {
     "sha256": "03519c0057117ae91ec74c15cc50423a9e1c614dcc6758d3c034ecb57b031648",
     "size": 467
@@ -154,6 +166,18 @@
   "metalink/single-v4.meta4": {
     "sha256": "a44ef4d467628d7f1808bd12272c9f91a1f834193ba5924a153799f277b95f74",
     "size": 280
+  },
+  "metalink/traversal-local.meta4": {
+    "sha256": "8d0b7ee719b83a7810178fa578efc0523dac371453c53b3c3d86425168285b3c",
+    "size": 283
+  },
+  "metalink/traversal-remote.meta4": {
+    "sha256": "a186904b7d0f844745d3c6c037751a1bec320b879b1f7cf2ed099c9dcff959f1",
+    "size": 284
+  },
+  "metalink/two-bad-first.meta4": {
+    "sha256": "11afd8427a374155260b38853860de778a20aaaf92cd59e5f1318bb42ef730eb",
+    "size": 481
   },
   "metalink/two-files.meta4": {
     "sha256": "03519c0057117ae91ec74c15cc50423a9e1c614dcc6758d3c034ecb57b031648",

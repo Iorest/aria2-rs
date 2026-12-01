@@ -33,3 +33,10 @@
 ## 进行中 / 已坏
 
 （暂无。recording 期遇到的 Caddy bottle 下载停滞、pyftpdlib CLI 线程化 bug、时间戳/速率通配问题均已在本阶段修复并写入 `docs/TEST-ENV.md` v0.2 / `docs/RECORD-CASES.md` v0.4。）
+
+## 已知差异 / 未验证（TELE-101 补记）
+
+- front door 的默认 `--dir=downloads`（`engine.rs`）与原版默认 `.` 不同；录制公共参数总是显式传 `--dir=downloads`，故回放不覆盖该差异，不作契约变更。
+- Metalink 的 `--max-download-limit` / `--max-overall-download-limit` 仍回落原版（E20/E21 时序面）；metaurl 只以 `-S` 覆盖解析，本地无 peer 时真实 BT 下载会挂起。
+- 本机 BT 前门回放显示 100% fallback，与仓库提交报告 15.4% 不一致；A/B 移除 Metalink 早返回后仍为 100%，属本地环境既有现象，非阶段 5 引入。
+- `fetch_bytes` 对每个 resource 整块读入内存、无上限；当前夹具最大 1 MiB，大文件吞吐未在等价性 gate 内验证。

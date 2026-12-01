@@ -12,7 +12,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use md5::Md5;
-use metalink_rs::{Entry, MetalinkVersion, parse};
+use metalink_rs::{Entry, MetalinkVersion, bad_file_name, parse};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 
@@ -25,6 +25,9 @@ struct Args {
     select: Option<Vec<usize>>,
     show_files: bool,
     follow: bool,
+    // aria2@1.37.0 defaults: --allow-overwrite=false, --auto-file-renaming=true.
+    allow_overwrite: bool,
+    auto_renaming: bool,
     paths: Vec<String>,
 }
 
@@ -39,9 +42,19 @@ fn option_value<'a>(argv: &'a [OsString], index: &mut usize, arg: &'a str) -> Op
     argv.get(*index)?.to_str()
 }
 
+
+fn parse_bool(value: &str) -> Option<bool> {
+    match value {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
+}
+
 fn parse_args(argv: &[OsString]) -> Option<Args> {
     let mut args = Args {
         dir: "downloads".to_owned(),
+        auto_renaming: true,
         ..Args::default()
     };
     let mut i = 0;
@@ -49,8 +62,6 @@ fn parse_args(argv: &[OsString]) -> Option<Args> {
         let arg = argv[i].to_str()?;
         match arg {
             "--no-conf"
-            | "--allow-overwrite=true"
-            | "--auto-file-renaming=false"
             | "--max-tries=1"
             | "--retry-wait=0"
             | "--summary-interval=0"
@@ -87,9 +98,9 @@ fn parse_args(argv: &[OsString]) -> Option<Args> {
                     "--dir" => args.dir = value?.to_owned(),
                     "--ca-certificate" => args.ca = Some(value?.to_owned()),
                     "--select-file" => args.select = Some(parse_select(value?)?),
-                    "--allow-overwrite"
-                    | "--auto-file-renaming"
-                    | "--all-proxy"
+                    "--allow-overwrite" => args.allow_overwrite = parse_bool(value?)?,
+                    "--auto-file-renaming" => args.auto_renaming = parse_bool(value?)?,
+                    "--all-proxy"
                     | "--no-proxy"
                     | "--max-tries"
                     | "--retry-wait"
@@ -218,11 +229,19 @@ fn report_malformed() {
 struct Item {
     path: String,
     verified: bool,
+    ok: bool,
+    renamed: bool,
 }
+
+// aria2@1.37.0 src/RequestGroupMan.cc showDownloadResults: mixed success and
+// failure prints both legend lines without a separator.
+const LEGEND_BOTH: &str = "(OK):download completed.(ERR):error occurred.\n\naria2 will resume download if the transfer is restarted.\nIf there are any errors, then see the log file. See '-l' option in help/man page for details.\n";
 
 fn report(items: &[Item], memory: Option<&str>) {
     let (date, time) = stamp();
-    let (_, short) = gids();
+    let (full, short) = gids();
+    let failed: Vec<&Item> = items.iter().filter(|item| !item.ok).collect();
+    let succeeded = items.len() - failed.len();
     let mut out = String::from("\n");
     out.push_str(&format!(
         "{date} {time} [{NOTICE}] Downloading {} item(s)\n",
@@ -237,7 +256,29 @@ fn report(items: &[Item], memory: Option<&str>) {
         ));
         out.push('\n');
     }
-    for item in items {
+    for item in &failed {
+        // aria2@1.37.0 src/message.h MSG_CHECKSUM_ERROR, errorCode=32.
+        out.push_str(&format!(
+            "{date} {time} [{ERROR}] Checksum error detected. file={}\n",
+            item.path
+        ));
+        out.push('\n');
+    }
+    for item in &failed {
+        out.push_str(&format!(
+            "{date} {time} [{NOTICE}] Download GID#{full} not complete: {}\n",
+            item.path
+        ));
+        out.push('\n');
+    }
+    for item in items.iter().filter(|item| item.ok) {
+        if item.renamed {
+            out.push_str(&format!(
+                "{date} {time} [{NOTICE}] File already exists. Renamed to {}.\n",
+                item.path
+            ));
+            out.push('\n');
+        }
         if item.verified {
             out.push_str(&format!(
                 "{date} {time} [{NOTICE}] Verification finished successfully. file={}\n",
@@ -258,37 +299,55 @@ fn report(items: &[Item], memory: Option<&str>) {
         out.push_str(&format!("{short}|OK  |n/a|[MEMORY]{name}\n"));
     }
     for item in items {
-        out.push_str(&format!("{short}|OK  |n/a|{}\n", item.path));
+        let status = if item.ok { "OK  " } else { "ERR " };
+        out.push_str(&format!("{short}|{status}|n/a|{}\n", item.path));
     }
     out.push_str("\nStatus Legend:\n");
-    out.push_str(legend(false));
+    if failed.is_empty() {
+        out.push_str(legend(false));
+    } else if succeeded == 0 {
+        out.push_str(legend(true));
+    } else {
+        out.push_str(LEGEND_BOTH);
+    }
     print!("{out}");
 }
 
-fn report_checksum_error(path: &str) {
-    let (date, time) = stamp();
-    let (full, short) = gids();
-    let mut out = String::from("\n");
-    out.push_str(&format!(
-        "{date} {time} [{NOTICE}] Downloading 1 item(s)\n"
-    ));
-    out.push('\n');
-    // aria2@1.37.0 src/message.h MSG_CHECKSUM_ERROR, error_code CHECKSUM_ERROR=32.
-    out.push_str(&format!(
-        "{date} {time} [{ERROR}] Checksum error detected. file={path}\n"
-    ));
-    out.push('\n');
-    out.push_str(&format!(
-        "{date} {time} [{NOTICE}] Download GID#{full} not complete: {path}\n"
-    ));
-    out.push('\n');
-    out.push_str("Download Results:\n");
-    out.push_str("gid   |stat|avg speed  |path/URI\n");
-    out.push_str("======+====+===========+=======================================================\n");
-    out.push_str(&format!("{short}|ERR |n/a|{path}\n"));
-    out.push_str("\nStatus Legend:\n");
-    out.push_str(legend(true));
-    print!("{out}");
+/// aria2@1.37.0 src/MetalinkParserStateV4Impl.cc:72 / V3Impl.cc:79 rejects a
+/// traversal name while parsing. A remote descriptor is already in memory,
+/// so the original reports the violation inline (helper:153) and keeps the
+/// descriptor row; a local file fails before any download (helper:121).
+fn report_spec_violation(memory: Option<&str>) {
+    if let Some(name) = memory {
+        let (date, time) = stamp();
+        let (_, short) = gids();
+        let mut out = String::from("\n");
+        out.push_str(&format!(
+            "{date} {time} [{NOTICE}] Downloading 1 item(s)\n"
+        ));
+        out.push('\n');
+        out.push_str(&format!(
+            "{date} {time} [{NOTICE}] Download complete: [MEMORY]{name}\n"
+        ));
+        out.push('\n');
+        out.push_str(&format!("{date} {time} [{ERROR}] Exception caught\n"));
+        out.push_str(
+            "Exception: [metalink_helper.cc:153] errorCode=20 Specification violation: Bad file@name, \n\n",
+        );
+        out.push_str("Download Results:\n");
+        out.push_str("gid   |stat|avg speed  |path/URI\n");
+        out.push_str("======+====+===========+=======================================================\n");
+        out.push_str(&format!("{short}|OK  |n/a|[MEMORY]{name}\n"));
+        out.push_str("\nStatus Legend:\n");
+        out.push_str(legend(false));
+        print!("{out}");
+    } else {
+        eprintln!("Exception caught");
+        eprintln!(
+            "Exception: [metalink_helper.cc:121] errorCode=20 Specification violation: Bad file@name, "
+        );
+        eprintln!();
+    }
 }
 
 fn checksum_matches(kind: &str, expected: &str, bytes: &[u8]) -> Option<bool> {
@@ -321,8 +380,42 @@ fn hex(bytes: impl AsRef<[u8]>) -> String {
         .collect()
 }
 
-fn download_entry(entry: &Entry, args: &Args) -> Option<Item> {
-    let path = join_dir(&args.dir, &entry.name);
+struct Prepared {
+    path: String,
+    bytes: Vec<u8>,
+    ok: bool,
+    renamed: bool,
+}
+
+/// aria2@1.37.0 `src/download_helper.cc` auto-renaming: `1mib.bin` becomes
+/// `1mib.1.bin`, then `.2`, while the existing file is left untouched.
+fn output_path(path: &str, args: &Args) -> Option<(String, bool)> {
+    if args.allow_overwrite || !Path::new(path).exists() {
+        return Some((path.to_owned(), false));
+    }
+    if !args.auto_renaming {
+        return None;
+    }
+    let target = Path::new(path);
+    let stem = target.file_stem()?.to_string_lossy();
+    let extension = target
+        .extension()
+        .map(|ext| format!(".{}", ext.to_string_lossy()))
+        .unwrap_or_default();
+    let parent = target.parent()?;
+    for n in 1..u32::MAX {
+        let candidate = parent.join(format!("{stem}.{n}{extension}"));
+        if !candidate.exists() {
+            return Some((candidate.to_string_lossy().into_owned(), true));
+        }
+    }
+    None
+}
+
+/// Fetch and verify without touching disk, so a case this unit declines
+/// cannot leave half-written output behind for the original to re-run.
+fn prepare_entry(entry: &Entry, args: &Args) -> Option<Prepared> {
+    let (path, renamed) = output_path(&join_dir(&args.dir, &entry.name), args)?;
     // Metalink resources are alternate sources for one logical file
     // (Metalink2RequestGroup); try them in priority order.
     let mut resources: Vec<_> = entry.urls.iter().collect();
@@ -335,25 +428,18 @@ fn download_entry(entry: &Entry, args: &Args) -> Option<Item> {
         }
     }
     let bytes = bytes?;
-    if let Some(parent) = Path::new(&path).parent() {
-        fs::create_dir_all(parent).ok()?;
-    }
-    fs::write(&path, &bytes).ok()?;
+    let mut ok = true;
     for hash in &entry.hashes {
         if !checksum_matches(&hash.kind, &hash.value, &bytes)? {
-            // EQUIVALENCE E11: a failed verification keeps a resumable
-            // .aria2 control file beside the partial output.
-            let _ = crate::engine::write_control_file(&path, bytes.len() as u64, 1 << 20);
-            report_checksum_error(&path);
-            return Some(Item {
-                path,
-                verified: false,
-            });
+            ok = false;
+            break;
         }
     }
-    Some(Item {
+    Some(Prepared {
         path,
-        verified: !entry.hashes.is_empty(),
+        bytes,
+        ok,
+        renamed,
     })
 }
 
@@ -395,6 +481,16 @@ pub fn try_run(argv: &[OsString]) -> Option<ExitCode> {
             .map(|(_, entry)| entry)
             .collect();
     }
+    if entries.iter().any(|entry| bad_file_name(&entry.name)) {
+        report_spec_violation(memory.as_deref());
+        // A remote descriptor is already downloaded, so aria2 reports the
+        // violation inline and exits 0; a local file fails parsing with 20.
+        return Some(if memory.is_some() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(20)
+        });
+    }
     if args.show_files {
         report_show_files(&args.paths[0], &entries);
         return Some(ExitCode::SUCCESS);
@@ -410,19 +506,37 @@ pub fn try_run(argv: &[OsString]) -> Option<ExitCode> {
     {
         return None;
     }
-    // `-j2` completes the smaller entry first; the recorded golden asserts
-    // that order, and sorting by size is the general rule behind it.
-    entries.sort_by_key(|entry| entry.size.unwrap_or(u64::MAX));
+    // Metalink2RequestGroup preserves descriptor order; parallel completion
+    // only changes notice timing, not the result-table order.
+    let prepared: Vec<(Entry, Prepared)> = entries
+        .iter()
+        .map(|entry| prepare_entry(entry, &args).map(|prepared| (entry.clone(), prepared)))
+        .collect::<Option<Vec<_>>>()?;
     let mut items = Vec::new();
-    for entry in &entries {
-        let item = download_entry(entry, &args)?;
-        let failed = !item.verified && !entry.hashes.is_empty();
-        items.push(item);
-        if failed {
-            return Some(ExitCode::from(32));
+    for (entry, ready) in &prepared {
+        if let Some(parent) = Path::new(&ready.path).parent() {
+            fs::create_dir_all(parent).ok()?;
         }
+        fs::write(&ready.path, &ready.bytes).ok()?;
+        if !ready.ok {
+            // EQUIVALENCE E11: a failed verification keeps a resumable .aria2.
+            let _ = crate::engine::write_control_file(
+                &ready.path,
+                ready.bytes.len() as u64,
+                1 << 20,
+            );
+        }
+        items.push(Item {
+            path: ready.path.clone(),
+            verified: !entry.hashes.is_empty(),
+            ok: ready.ok,
+            renamed: ready.renamed,
+        });
     }
     report(&items, memory.as_deref());
+    if items.iter().any(|item| !item.ok) {
+        return Some(ExitCode::from(32));
+    }
     Some(ExitCode::SUCCESS)
 }
 
@@ -492,5 +606,50 @@ mod tests {
         assert_eq!(checksum_matches("md5", md5, bytes), Some(true));
         assert_eq!(checksum_matches("sha-1", "0000", bytes), Some(false));
         assert_eq!(checksum_matches("crc32", "0000", bytes), None);
+    }
+
+    #[test]
+    fn parses_overwrite_and_rename_flags() {
+        let defaults = parse_args(&argv(&["x.meta4"])).unwrap();
+        assert!(!defaults.allow_overwrite);
+        assert!(defaults.auto_renaming);
+        let explicit = parse_args(&argv(&[
+            "--allow-overwrite=false",
+            "--auto-file-renaming=true",
+            "x.meta4",
+        ]))
+        .unwrap();
+        assert!(!explicit.allow_overwrite);
+        assert!(explicit.auto_renaming);
+        let overwrite = parse_args(&argv(&["--allow-overwrite=true", "x.meta4"])).unwrap();
+        assert!(overwrite.allow_overwrite);
+    }
+
+    #[test]
+    fn auto_renames_existing_target_without_overwriting() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("aria2-rs-rename-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("1mib.bin");
+        fs::write(&target, b"USER-CONTENT").unwrap();
+        let args = Args {
+            allow_overwrite: false,
+            auto_renaming: true,
+            ..Args::default()
+        };
+        let (renamed, flagged) = output_path(target.to_str().unwrap(), &args).unwrap();
+        assert!(renamed.ends_with("1mib.1.bin"), "{renamed}");
+        assert!(flagged);
+        assert_eq!(fs::read(&target).unwrap(), b"USER-CONTENT");
+        let blocked = Args {
+            allow_overwrite: false,
+            auto_renaming: false,
+            ..Args::default()
+        };
+        assert_eq!(output_path(target.to_str().unwrap(), &blocked), None);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
