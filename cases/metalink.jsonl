@@ -1,7 +1,7 @@
 {"name":"ml-01-local-v4","args":["test-env/fixtures/metalink/single-v4.meta4"]}
 {"name":"ml-02-local-v3","args":["test-env/fixtures/metalink/single-v3.metalink"]}
 {"name":"ml-03-multi-source","args":["test-env/fixtures/metalink/multi-source.meta4"]}
-{"name":"ml-04-two-files","args":["test-env/fixtures/metalink/two-files.meta4"]}
+{"name":"ml-04-two-files","args":["-j1","test-env/fixtures/metalink/two-files.meta4"]}
 {"name":"ml-05-select-file","args":["--select-file=2","test-env/fixtures/metalink/two-files.meta4"]}
 {"name":"ml-06-relative-name","args":["test-env/fixtures/metalink/relative.meta4"]}
 {"name":"ml-07-check-integrity","args":["-V","test-env/fixtures/metalink/single-v4.meta4"]}
@@ -14,5 +14,5 @@
 {"name":"ml-14-two-metalinks-j2","args":["-j2","test-env/fixtures/metalink/single-v3.metalink","test-env/fixtures/metalink/single-v4.meta4"]}
 {"name":"ml-15-traversal-local","args":["test-env/fixtures/metalink/traversal-local.meta4"]}
 {"name":"ml-16-traversal-remote","args":["--follow-metalink=mem","http://127.0.0.1:18080/traversal-remote.meta4"]}
-{"name":"ml-17-multi-bad-first","args":["test-env/fixtures/metalink/two-bad-first.meta4"]}
+{"name":"ml-17-multi-bad-first","args":["-j1","test-env/fixtures/metalink/two-bad-first.meta4"]}
 {"name":"ml-18-auto-rename","args":["--allow-overwrite=false","--auto-file-renaming=true","test-env/fixtures/metalink/single-v4.meta4"]}

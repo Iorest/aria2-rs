@@ -68,6 +68,8 @@ TELE-96（0.8）交付物。阶段 1 任务（TELE-97）可直接引用 §3 与 
 
 BT 用例逐条带唯一 `--listen-port=17001..17013`：CI 的 13 例并行回放会争用 aria2 默认 6881–6999 端口，首轮 Linux replay 因 `failed to bind TCP port` 红了 2 例；固定端口后原版/前门均 13/13。完成时的 `SEED` 进度行按 N3/N9 用 `[..]` + `...` 归一，吸收平台间是否打印该行的差异（macOS 录制有、Linux 首轮缺）。
 - **Metalink（阶段 5，已回填）**：§EXAMPLE › Metalink Download 全部改编为 `cases/metalink.jsonl` 18 条，录制根 `metalink-cases/`（不与 CLI 185 / RPC 30 / BT 13 混根，避免 fallback 分母污染）。自制 XML 由 `test-env/gen_metalink_fixtures.py` 确定性生成，覆盖 Metalink 3/4（RFC 5854）、多 resource（多源）、sha-1/sha-256/md5、metaurl、相对路径、非法 XML，以及审查补录的目录穿越（本地/远端）、首个 entry 校验失败后续 entry 仍下载、目标已存在自动改名。资源 URI 全为 `127.0.0.1:18080`，不接公网。原版回放 18/18（G1）；Rust 前门回放 18/18、fallback 5.6%（1/18，唯一回落为 `--max-download-limit` 的 Throttle 用例）。`ml-12-show-files-metaurl` 用 `-S` 覆盖 metaurl 解析；metaurl 的实际 BT 下载在本地无 peer 环境下挂起，不录。
+
+- 多 entry 用例 `ml-04` / `ml-17` 显式带 `-j1`：原版并行完成顺序在 macOS 与 Linux 不同，串行化后 golden 才能跨机逐字断言；`-j2` 仍由 `ml-14` 覆盖（其完成顺序行由 `...` 吸收）。
 - **代理示例**（Using a proxy 两组）：与 TEST-ENV §6 死代理防线直接冲突，**永不录制**；代理失败语义已由公共参数在每条用例中体现。
 
 首轮规模：14 + 9 + S3（工具定），预计 ≈ 30 条上下；每条由工具自动连跑两次归类噪声。

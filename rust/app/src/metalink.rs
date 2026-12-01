@@ -68,6 +68,7 @@ fn parse_args(argv: &[OsString]) -> Option<Args> {
             | "--console-log-level=notice"
             | "-V"
             | "--check-integrity"
+            | "-j1"
             | "-j2" => {}
             "-S" | "--show-files" => args.show_files = true,
             "--follow-metalink=mem" | "--follow-metalink=true" => args.follow = true,
