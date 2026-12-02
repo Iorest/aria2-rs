@@ -178,21 +178,27 @@ fn be_token_len(bytes: &[u8], pos: usize) -> Option<(usize, &[u8])> {
 
 fn parse_announce(body: &[u8]) -> Result<Announce, Error> {
     let interval = be_int(body, b"interval").ok_or(Error::Malformed("interval"))?;
-    let peers = find_bytes(body, b"5:peers")
-        .and_then(|at| {
-            let (len, _) = be_token_len(body, at + 7)?;
-            let start = at + 7 + body[at + 7..].iter().position(|b| *b == b':')? + 1;
-            Some((start, len))
-        })
-        .map_or_else(Vec::new, |(start, len)| {
-            body[start..start + len]
-                .chunks_exact(6)
+    let peers = match find_bytes(body, b"5:peers") {
+        Some(at) => {
+            let (len, _) = be_token_len(body, at + 7).ok_or(Error::Malformed("peers length"))?;
+            let tail = body.get(at + 7..).ok_or(Error::Malformed("peers"))?;
+            let colon = tail
+                .iter()
+                .position(|b| *b == b':')
+                .ok_or(Error::Malformed("peers"))?;
+            let start = at + 7 + colon + 1;
+            let raw = body
+                .get(start..start.saturating_add(len))
+                .ok_or(Error::Malformed("peers"))?;
+            raw.chunks_exact(6)
                 .map(|chunk| Peer {
                     ip: [chunk[0], chunk[1], chunk[2], chunk[3]],
                     port: u16::from_be_bytes([chunk[4], chunk[5]]),
                 })
                 .collect()
-        });
+        }
+        None => Vec::new(),
+    };
     Ok(Announce { interval, peers })
 }
 
@@ -454,5 +460,14 @@ mod tests {
         .unwrap();
         server.join().unwrap();
         assert_eq!(scrape.seeders, 1);
+    }
+
+    #[test]
+    fn truncated_compact_peers_returns_error_without_panic() {
+        let body = b"d8:intervali1800e5:peers100:abce";
+        assert!(
+            matches!(parse_announce(body), Err(Error::Malformed("peers"))),
+            "a peers length longer than the body must be a parse error"
+        );
     }
 }

@@ -13,7 +13,7 @@
 | # | 决策 | 状态 |
 |---|---|---|
 | ADR-001 | C++ 无单元级 bridge/record，采用 app replay + 手写契约测试 | Accepted |
-| ADR-002 | DHT（BEP-5）/ MSE 加密握手行为契约与阶段 4 领取边界 | Proposed（待 owner 确认，未确认前不领取 `bt-dht` / `bt-mse`） |
+| ADR-002 | DHT（BEP-5）/ MSE 加密握手行为契约与阶段 4 领取边界 | Accepted（2026-12-02，见 rust/DECISIONS.md） |
 
 详见 `rust/DECISIONS.md`；新 ADR 追加到该文件并回填本索引。
 
@@ -57,7 +57,7 @@
 **阶段 2 下载核心 wire（2026-11-28，TELE-98）**：前门自己完成 HTTP/HTTPS 单源与多源下载、Range 分段、`-x/-k` 多连接、续传、sha-1 校验、截断中断控制文件；TLS 收敛到 rustls 单后端并走 `--ca-certificate` 真实校验。`app replay` 185/185，**fallback rate = 42.7%（79/185）**。相对首个 wire 再降 8.1 个百分点，相对阶段 1 降 57.3 个百分点。
 
 **阶段 3 RPC wire（2026-11-28，TELE-99）**：新增独立录制根 `rpc-cases/`（28 例：JSON-RPC POST/GET/JSONP/批量/错误码/token + XML-RPC 方言含 `&amp;`/`&lt;`/hex 实体），原版回放 28/28，Rust 前门回放 28/28、fallback=0.0%（0/28）。跨通道合并 fallback = 79/(185+28) = **37.1%**，低于阶段 2 基线 42.7%；CLI 通道仍为 185/185、42.7%（79/185）。WebSocket 通知未纳入本批录制（工具 `--http` 无法表达多帧连接），E17 载荷口径与原版源码存在冲突，待契约裁定后另案处理。
-**阶段 4 BT wire（2026-11-30，TELE-100）**：新增独立录制根 `bt-cases/`（13 条：本地 torrent、magnet、`-j2`、`-T` 混跑、select-file、index-out、seed 条件、tracker 替换、DHT、加密、非法 metainfo、`-S`），原版回放 13/13，Rust 前门回放 13/13、fallback=15.4%（2/13，magnet 元数据发现与非法 metainfo 错误路径仍交原版）。跨通道合并 fallback = (79+0+2)/(185+28+13) = **35.8%**，低于阶段 3 基线 37.1%；BT 正向用例 11/13 由 Rust 前门实际应答。DHT 监听 NOTICE 由绑定 loopback UDP 端口复现，未实现节点发现（`bt-dht` 仍 open，ADR-002）。
+**阶段 4 BT wire（2026-11-30，TELE-100）**：新增独立录制根 `bt-cases/`（13 条：本地 torrent、magnet、`-j2`、`-T` 混跑、select-file、index-out、seed 条件、tracker 替换、DHT、加密、非法 metainfo、`-S`），原版回放 13/13，Rust 前门回放 13/13、fallback=15.4%（2/13，magnet 元数据发现与非法 metainfo 错误路径仍交原版）。跨通道合并 fallback = (79+0+2)/(185+30+13) = **35.5%**，低于阶段 3 基线 37.1%；BT 正向用例 11/13 由 Rust 前门实际应答。DHT 监听 NOTICE 由绑定 loopback UDP 端口复现，未实现节点发现（`bt-dht` 仍 open，ADR-002）。
 
 ## 4. Claim 规则
 

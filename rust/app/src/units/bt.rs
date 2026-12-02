@@ -422,9 +422,7 @@ struct Completed {
     selected: bool,
     listen_port: Option<u16>,
     dht_port: Option<u16>,
-
 }
-
 
 fn download(torrent: &Torrent, opts: &Options) -> Option<Completed> {
     let selected: Vec<usize> = match &opts.select {
@@ -485,9 +483,16 @@ fn download(torrent: &Torrent, opts: &Options) -> Option<Completed> {
                 continue;
             }
             match blob {
-                Some(bytes) => payload.extend_from_slice(
-                    &bytes[(start.max(*from) - *from) as usize..(end.min(*to) - *from) as usize],
-                ),
+                Some(bytes) => {
+                    let start_at = (start.max(*from) - *from) as usize;
+                    let end_at = (end.min(*to) - *from) as usize;
+                    let Some(part) = bytes.get(start_at..end_at) else {
+                        // A short or truncated web-seed body cannot satisfy the
+                        // metainfo length: fall back instead of panicking.
+                        return None;
+                    };
+                    payload.extend_from_slice(part);
+                }
                 None => complete = false,
             }
         }
@@ -793,5 +798,51 @@ mod tests {
             udp_tracker_addr("udp://127.0.0.1:18083/announce"),
             "127.0.0.1:18083"
         );
+    }
+
+    #[test]
+    fn short_web_seed_body_falls_back_without_panic() {
+        use std::thread;
+
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 512];
+            let _ = stream.read(&mut request).unwrap();
+            let body = vec![b'x'; 98];
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .unwrap();
+            stream.write_all(&body).unwrap();
+        });
+        let torrent = Torrent {
+            info_hash: [9u8; 20],
+            name: "short.bin".into(),
+            piece_length: 16384,
+            pieces: vec![[0u8; 20]],
+            files: vec![metainfo::File {
+                path: PathBuf::from("short.bin"),
+                length: 1000,
+            }],
+            total_length: 1000,
+            announce: None,
+            announce_list: Vec::new(),
+            url_list: vec![format!("http://{addr}/short.bin")],
+            created_by: None,
+        };
+        let dir = std::env::temp_dir().join(format!("aria2-rs-bt-short-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let opts = Options {
+            dir: dir.clone(),
+            ..Options::default()
+        };
+        let result = download(&torrent, &opts);
+        server.join().unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(result.is_none(), "a short web-seed body must fall back to original");
     }
 }

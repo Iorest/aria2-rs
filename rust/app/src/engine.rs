@@ -553,6 +553,7 @@ pub(crate) fn gids() -> (String, String) {
     let full = nanos ^ (std::process::id() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
     (format!("{full:016x}"), format!("{:06x}", full >> 40))
 }
+
 fn filler() -> &'static str {
     // Progress readouts are normalized away by test-env/normalize-progress.py;
     // this stands in for the one or more readout lines aria2 prints between
