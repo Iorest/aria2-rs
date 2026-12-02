@@ -63,6 +63,7 @@ aria2-rs/
 | HTTPS | 18443 | 127.0.0.1 | fixtures/http | 同上 + §4 证书；客户端走真实证书校验路径 |
 | FTP | 1821 | 127.0.0.1 | fixtures/ftp | 禁匿名，合成凭据（§7），被动模式，只读 |
 | HTTP 截断 | 18080/18443（`/trunc/*` 代理到 18081） | 127.0.0.1 | fixtures/http | `200` + 全长 `Content-Length`，发 N 字节后断开；cus-08 中断落 `.aria2`（RECORD-CASES §7-1） |
+| HTTP 错误态 | 18080/18443（`/status/401`、`/status/403`、`/status/500`） | 127.0.0.1 | — | 固定返回对应状态码 + `error\n`，供 RPC `errorCode`/`errorMessage` 差分用例（TELE-133）；Caddy 与回退服务器行为一致 |
 | FTPS | 1822 | 127.0.0.1 | fixtures/ftp | 阶段 6 启用（显式 TLS，同一证书） |
 | BT HTTP tracker | 18082 | 127.0.0.1 | `test-env/bt_local.py` | `/announce`、`/scrape` 返回 bencode；只回答 loopback，peers 为空（无公网 peer）|
 | BT UDP tracker | 18083 | 127.0.0.1 | `test-env/bt_local.py` | BEP-15 connect/announce/scrape；pinned 原版本机对 `udp:` URI 报 `udp is not supported yet.`，按 E1/E5 原样录制 |
@@ -85,6 +86,7 @@ aria2-rs/
 
 `/trunc/<file>/<bytes>` 由 Caddy `reverse_proxy` 转到 `test-env/trunc.py`（仅 loopback）；普通文件仍由 `file_server` 提供。
 若本机没有 Caddy（Homebrew bottle 下载不可用时），`serve.sh` 自动改用 `test-env/httpserver.py`：同一夹具目录、同源证书、`Range → 206`、HEAD、keep-alive 与 `/trunc/<file>/<bytes>` 行为等价；Caddy 仍在 `Caddyfile` 中作为首选实现。
+`/status/<code>` 在 `Caddyfile`（`respond <code>`）与 `test-env/httpserver.py`（同状态码、同短文本）各有一份实现；两者只服务 loopback，不接公网。
 
 - FTP 用 **pyftpdlib 线程服务器**（只读，无写权限）：`python3 test-env/ftpd.py` 直接使用 `ThreadedFTPServer`，凭据取自 `test-env/ports.env`（§7），根目录 `test-env/fixtures/ftp`。不用 `python3 -m pyftpdlib` CLI：其 `--concurrency multi-thread` 在 pyftpdlib 2.2.0 会向 `serve_forever` 传不支持的 `worker_processes`，而默认 async server 在 185 例并行回放时会偶发挂住 FTP 控制连接。
 - 端口可经 `ports.env` 覆盖；任何改动必须同步 cases 与本文表格。

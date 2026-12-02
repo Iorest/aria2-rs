@@ -63,6 +63,27 @@
     "xml-tell-status-missing",
     "xml-unauthorized",
     "zz-404-add-uri",
-    "zz-404-global-stat"
+    "zz-404-global-stat",
+    "zzz-00-purge",
+    "zzz-01-lifecycle-pause",
+    "zzz-02-lifecycle-unpause",
+    "zzz-03-lifecycle-stat-1",
+    "zzz-04-lifecycle-stat-2",
+    "zzz-05-lifecycle-complete",
+    "zzz-06-purge-401",
+    "zzz-07-http-401-add",
+    "zzz-08-http-401-status",
+    "zzz-09-purge-403",
+    "zzz-10-http-403-add",
+    "zzz-11-http-403-status",
+    "zzz-12-purge-500",
+    "zzz-13-http-500-add",
+    "zzz-14-http-500-status",
+    "zzz-15-purge-multi",
+    "zzz-16-multi-uri-add",
+    "zzz-17-multi-uri-status",
+    "zzz-18-purge-trunc",
+    "zzz-19-trunc-source-add",
+    "zzz-20-trunc-source-status"
   ]
 }

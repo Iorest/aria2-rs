@@ -114,6 +114,10 @@ struct Download {
     status: String,
     uri: String,
     uris: Vec<String>,
+    // aria2 marks a URI "used" once it is tried and "waiting" while it is
+    // still queued; both lists are visible in files[].uris (E15/TELE-116).
+    tried: usize,
+    succeeded: Option<usize>,
     path: String,
     dir: String,
     out: Option<String>,
@@ -487,8 +491,9 @@ fn aria2_error(kind: &str) -> (String, String) {
         "http-404" => ("3", "Resource not found".to_owned()),
         // src/HttpConnection.cc:156 and DownloadCommand.cc:234: a short body
         // is DL_RETRY_EX(EX_GOT_EOF) with no explicit code, so it inherits
-        // UNKNOWN_ERROR; message.h EX_GOT_EOF is the wire message.
-        "eof" => ("1", "Got EOF from the server.".to_owned()),
+        // UNKNOWN_ERROR. Its RPC wire message is "No URI available."; the CLI
+        // layer keeps "Got EOF from the server." (engine.rs).
+        "eof" => ("1", "No URI available.".to_owned()),
         other if other.starts_with("http-") => {
             let status = &other["http-".len()..];
             // src/HttpSkipResponseCommand.cc:223-236: 502/503/504 are
@@ -572,17 +577,35 @@ fn status_of(download: &Download) -> Value {
     );
     file.insert("path".to_owned(), Value::String(path));
     file.insert("selected".to_owned(), Value::String("true".to_owned()));
-    let uris = if matches!(
-        download.status.as_str(),
-        "active" | "waiting" | "paused" | "error"
-    ) {
-        json!([{ "status": "used", "uri": uri }])
+    // aria2@1.37.0 RpcMethodImpl.cc files[].uris: "used" marks a URI already
+    // tried, "waiting" one still queued; an active URI appears in both once
+    // tried but not yet terminal.
+    let all: Vec<String> = if download.uris.is_empty() {
+        vec![uri.clone()]
     } else {
-        json!([
-            { "status": "used", "uri": uri.clone() },
-            { "status": "waiting", "uri": uri }
-        ])
+        download.uris.clone()
     };
+    let len = all.len();
+    let tried = download.tried.min(len);
+    let used_end = match download.succeeded {
+        Some(index) if download.status == "complete" => (index + 1).clamp(1, len),
+        _ => tried,
+    };
+    let mut entries = Vec::with_capacity(len + 1);
+    for entry in all.iter().take(used_end) {
+        entries.push(json!({ "status": "used", "uri": entry }));
+    }
+    if download.status != "error" {
+        let wait_start = match download.status.as_str() {
+            "complete" => download.succeeded.map_or(used_end, |index| index),
+            "paused" => 0,
+            _ => tried,
+        };
+        for entry in all.iter().skip(wait_start.min(len)) {
+            entries.push(json!({ "status": "waiting", "uri": entry }));
+        }
+    }
+    let uris = Value::Array(entries);
     file.insert("uris".to_owned(), uris);
     status.insert("files".to_owned(), Value::Array(vec![Value::Object(file)]));
     Value::Object(status)
@@ -640,10 +663,12 @@ fn spawn_fetch(
         let fetch_stop = Arc::clone(&task_stop);
         let result = tokio::task::spawn_blocking(move || {
             let mut last_failure = None;
-            for uri in &uris {
+            let mut tried = 0usize;
+            for (index, uri) in uris.iter().enumerate() {
                 if fetch_stop.load(Ordering::SeqCst) {
-                    return None;
+                    break;
                 }
+                tried = index + 1;
                 match engine::rpc_fetch(
                     uri,
                     &dir,
@@ -655,12 +680,12 @@ fn spawn_fetch(
                         ..Default::default()
                     },
                 ) {
-                    Some(Ok(fetched)) => return Some(Ok(fetched)),
+                    Some(Ok(fetched)) => return Some((tried, Some(index), Ok(fetched))),
                     Some(Err(failure)) => last_failure = Some(failure),
                     None => {}
                 }
             }
-            last_failure.map(Err)
+            last_failure.map(|failure| (tried, None, Err(failure)))
         })
         .await
         .ok()
@@ -683,7 +708,9 @@ fn spawn_fetch(
         let counted = !is_terminal(&download.status);
         download.active_stop = None;
         match result {
-            Some(Ok(fetched)) => {
+            Some((tried, succeeded, Ok(fetched))) => {
+                download.tried = tried;
+                download.succeeded = succeeded;
                 download.status = "complete".to_owned();
                 download.path = fetched.path;
                 download.total_length = fetched.total_length;
@@ -692,7 +719,9 @@ fn spawn_fetch(
                 download.num_pieces = fetched.num_pieces;
                 download.bitfield = fetched.bitfield;
             }
-            Some(Err(failure)) => {
+            Some((tried, _, Err(failure))) => {
+                download.tried = tried;
+                download.succeeded = None;
                 let (code, message) = aria2_error(&failure.kind);
                 download.status = "error".to_owned();
                 download.error_code = code;
@@ -796,6 +825,8 @@ async fn execute(state: &AppState, method: &str, params: Vec<Value>) -> Result<V
                 status: "active".to_owned(),
                 uri: first.clone(),
                 uris: uris.clone(),
+                tried: 0,
+                succeeded: None,
                 dir: dir.clone(),
                 path: output,
                 out: out.clone(),
@@ -995,9 +1026,9 @@ async fn execute(state: &AppState, method: &str, params: Vec<Value>) -> Result<V
             {
                 let mut inner = state.inner.lock().expect("RPC state poisoned");
                 if method == "aria2.purgeDownloadResult" {
-                    inner
-                        .downloads
-                        .retain(|download| download.status != "complete");
+                    // aria2@1.37.0 RpcMethodImpl.cc: purge clears every
+                    // stopped result (complete, error and removed).
+                    inner.downloads.retain(|download| !is_terminal(&download.status));
                 } else if method == "aria2.unpauseAll" {
                     for download in &mut inner.downloads {
                         if download.status == "paused" {
@@ -1357,6 +1388,8 @@ mod tests {
             status: "error".to_owned(),
             uri: "http://127.0.0.1:18099/nope.bin".to_owned(),
             uris: vec!["http://127.0.0.1:18099/nope.bin".to_owned()],
+            tried: 1,
+            succeeded: None,
             path: String::new(),
             dir: "/tmp/aria2-dir".to_owned(),
             out: None,
@@ -1403,6 +1436,8 @@ mod tests {
             status: "active".to_owned(),
             uri: "http://127.0.0.1:18080/1kib.bin".to_owned(),
             uris: vec!["http://127.0.0.1:18080/1kib.bin".to_owned()],
+            tried: 1,
+            succeeded: None,
             path: "downloads/1kib.bin".to_owned(),
             dir: "downloads".to_owned(),
             out: None,
@@ -1516,6 +1551,8 @@ mod tests {
             status: status.to_owned(),
             uri: "http://127.0.0.1:18080/1kib.bin".to_owned(),
             uris: vec!["http://127.0.0.1:18080/1kib.bin".to_owned()],
+            tried: 1,
+            succeeded: None,
             path: String::new(),
             dir: "downloads".to_owned(),
             out: None,
@@ -1689,6 +1726,24 @@ mod tests {
         assert_eq!(stat["numStoppedTotal"], json!("2"));
     }
 
+    #[test]
+    fn failed_download_backfills_every_tried_uri() {
+        let mut download = fixture_download("gid", "error");
+        download.uris = vec![
+            "http://127.0.0.1:18080/status/403".to_owned(),
+            "http://127.0.0.1:18080/status/500".to_owned(),
+        ];
+        download.tried = 2;
+        let status = status_of(&download);
+        assert_eq!(
+            status["files"][0]["uris"],
+            json!([
+                { "status": "used", "uri": "http://127.0.0.1:18080/status/403" },
+                { "status": "used", "uri": "http://127.0.0.1:18080/status/500" }
+            ])
+        );
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn truncated_source_reports_total_bitfield_path_and_error_code() {
         let dir = temp_dir("trunc");
@@ -1705,7 +1760,7 @@ mod tests {
         assert_eq!(failed["bitfield"], json!("00"));
         assert_eq!(failed["files"][0]["path"], json!(format!("{dir}/1000")));
         assert_eq!(failed["errorCode"], json!("1"));
-        assert_eq!(failed["errorMessage"], json!("Got EOF from the server."));
+        assert_eq!(failed["errorMessage"], json!("No URI available."));
         assert_eq!(failed["completedLength"], json!("0"));
         assert_eq!(failed["files"][0]["completedLength"], json!("0"));
         std::fs::remove_dir_all(&dir).ok();

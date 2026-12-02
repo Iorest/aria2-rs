@@ -1,0 +1,15 @@
+[request]
+method = "POST"
+path = "/jsonrpc"
+body = '[{"id":104,"method":"aria2.unpauseAll","params":["token:local-rpc-test-only"]},{"id":105,"method":"aria2.tellActive","params":["token:local-rpc-test-only"]}]'
+
+[request.headers]
+Content-Type = "application/json"
+
+[response]
+status = 200
+
+[response.headers]
+cache-control = "no-cache"
+content-type = "application/json-rpc"
+expires = "[..]"

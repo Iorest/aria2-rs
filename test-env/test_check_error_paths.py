@@ -121,5 +121,95 @@ class ErrorPathGateTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
+
+BEHAVIOR_CASES = [
+    "zz-404-add-uri",
+    "json-parse-error",
+    "xml-malformed",
+    "zzz-00-purge",
+    "zzz-01-lifecycle-pause",
+    "zzz-02-lifecycle-unpause",
+    "zzz-03-lifecycle-stat-1",
+    "zzz-04-lifecycle-stat-2",
+    "zzz-05-lifecycle-complete",
+    "zzz-06-purge-401",
+    "zzz-07-http-401-add",
+    "zzz-08-http-401-status",
+    "zzz-09-purge-403",
+    "zzz-10-http-403-add",
+    "zzz-11-http-403-status",
+    "zzz-12-purge-500",
+    "zzz-13-http-500-add",
+    "zzz-14-http-500-status",
+    "zzz-15-purge-multi",
+    "zzz-16-multi-uri-add",
+    "zzz-17-multi-uri-status",
+    "zzz-18-purge-trunc",
+    "zzz-19-trunc-source-add",
+    "zzz-20-trunc-source-status",
+]
+
+
+def write_cases(root, names):
+    path = root / "rpc-cases.jsonl"
+    path.write_text(
+        "".join(json.dumps({"name": name}) + "\n" for name in names),
+        encoding="utf-8",
+    )
+    return path
+
+
+def run_behavior_checker(report, cases, *, self_check=False):
+    argv = [sys.executable, str(CHECKER), str(report), "--cases", str(cases)]
+    if self_check:
+        argv.append("--self-check")
+    return subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, check=False)
+
+
+class BehaviorFamilyGateTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.report = write_case_set(self.root, "behavior", BEHAVIOR_CASES)
+        self.cases = write_cases(self.root, BEHAVIOR_CASES)
+
+    def test_all_four_families_pass_with_self_check(self):
+        result = run_behavior_checker(self.report, self.cases, self_check=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("4 个行为族", result.stdout)
+
+    def test_deleting_any_family_from_registry_turns_gate_red(self):
+        families = [
+            ["zzz-01-lifecycle-pause", "zzz-02-lifecycle-unpause", "zzz-05-lifecycle-complete"],
+            ["zzz-01-lifecycle-pause", "zzz-03-lifecycle-stat-1"],
+            ["zzz-08-http-401-status", "zzz-11-http-403-status", "zzz-14-http-500-status"],
+            ["zzz-17-multi-uri-status", "zzz-20-trunc-source-status"],
+        ]
+        for deleted in families:
+            cases = write_cases(
+                self.root, [name for name in BEHAVIOR_CASES if name not in deleted]
+            )
+            result = run_behavior_checker(self.report, cases, self_check=True)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("FAIL", result.stdout)
+
+    def test_fallback_family_case_is_not_coverage(self):
+        report = write_case_set(
+            self.root, "behavior", BEHAVIOR_CASES, fallback=["zzz-20-trunc-source-status"]
+        )
+        result = run_behavior_checker(report, self.cases)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("rpc-error-state", result.stdout)
+
+    def test_inert_self_check_is_rejected(self):
+        # If the registry is missing a family, --self-check must not say OK.
+        cases = write_cases(
+            self.root, [name for name in BEHAVIOR_CASES if name != "zzz-20-trunc-source-status"]
+        )
+        result = run_behavior_checker(self.report, cases, self_check=True)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

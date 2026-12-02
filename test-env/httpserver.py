@@ -34,6 +34,19 @@ class FixtureHandler(BaseHTTPRequestHandler):
     def _send(self, head_only=False):
         rel, path = self._path()
 
+        # Deterministic HTTP error endpoints for RPC error-code mapping cases
+        # (TELE-133): /status/401, /status/403, /status/500.
+        parts = rel.split("/")
+        if len(parts) == 2 and parts[0] == "status" and parts[1] in ("401", "403", "500"):
+            body = b"error\n"
+            self.send_response(int(parts[1]))
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if not head_only:
+                self.wfile.write(body)
+            return
+
         # Truncating endpoint: full Content-Length, N bytes, then disconnect.
         parts = rel.split("/")
         if len(parts) == 3 and parts[0] == "trunc" and parts[2].isdigit():
