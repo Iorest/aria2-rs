@@ -1,0 +1,11 @@
+[package]
+name = "metalink-rs"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Hand-written Metalink 3/4 parser for the aria2-rs front door (DEPENDENCIES N7)"
+
+[dependencies]
+quick-xml = "0.42"
+
+[workspace]

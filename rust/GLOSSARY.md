@@ -27,6 +27,17 @@
 | MSE | BT 加密握手（RC4 + DH） | `src/MSEHandshake.cc` | 单元 `bt-mse` |
 | DHT | BEP-5 分布式节点表 | ARCHITECTURE §2.3 | 单元 `bt-dht` |
 
+
+## Metalink 域术语
+
+| 术语 | 含义 | 权威出处 | Rust 名称 |
+|---|---|---|---|
+| Metalink 3/4 | XML 下载描述格式（4 = RFC 5854） | `docs/ARCHITECTURE.md` §2.4 | `metalink::MetalinkVersion` |
+| MetalinkEntry | 一个逻辑文件及其多源 URL、校验值 | `src/MetalinkEntry.cc` | `metalink::Entry` |
+| MetalinkResource | 一个可下载 URL（多源映射的输入） | `src/MetalinkResource.cc` | `metalink::Resource` |
+| metaurl | 指向 BT metainfo 的 URL（Metalink 内嵌种子） | `src/MetalinkMetaurl.cc` | `metalink::Metaurl` |
+| Metalink2RequestGroup | 多 resource → RequestGroup 的映射 | `src/Metalink2RequestGroup.cc` | `units::metalink`（wire 后） |
+
 ## rust-anything 流程术语
 
 | 术语 | 含义 | 权威出处 | Rust 名称 |

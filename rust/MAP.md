@@ -32,7 +32,7 @@
 | `bt-dht` | DHT（BEP-5） | none | 4 | open |
 | `bt-tracker` | UDP tracker（BEP-15） | none | 4 | open |
 | `bt-mse` | MSE 加密握手（rc4 + num-bigint） | none | 4 | open |
-| `metalink` | Metalink 3/4 语义（quick-xml + 摘要组合件） | none | 5 | open |
+| `metalink` | Metalink 3/4 语义（quick-xml + 摘要组合件） | none | 5 | claimed by TELE-101 2026-12-01（解析单元 5/5 契约测试 + clippy 通过；wire/replay 待后续 PR） |
 
 ### 3.2 引擎与共享底座单元（切分待阶段 1 plan 定稿后回填；划分依据 `docs/ARCHITECTURE.md` §1/§2.6）
 
