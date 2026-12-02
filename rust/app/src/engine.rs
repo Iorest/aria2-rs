@@ -25,8 +25,8 @@ use sha1::{Digest, Sha1};
 
 // aria2@1.37.0 src/Logger.cc console sink colours level labels; the recorded
 // goldens keep the escape sequences even under the non-TTY replay harness.
-const NOTICE: &str = "\x1b[1;32mNOTICE\x1b[0m";
-const ERROR: &str = "\x1b[1;31mERROR\x1b[0m";
+pub(crate) const NOTICE: &str = "\x1b[1;32mNOTICE\x1b[0m";
+pub(crate) const ERROR: &str = "\x1b[1;31mERROR\x1b[0m";
 use std::path::Path;
 use std::process::ExitCode;
 use std::thread;
@@ -514,7 +514,7 @@ fn open_output(path: &str, resume: bool) -> std::io::Result<File> {
     Ok(file)
 }
 
-fn stamp() -> (String, String) {
+pub(crate) fn stamp() -> (String, String) {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -545,7 +545,7 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
     (y, m, d)
 }
 
-fn gids() -> (String, String) {
+pub(crate) fn gids() -> (String, String) {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
