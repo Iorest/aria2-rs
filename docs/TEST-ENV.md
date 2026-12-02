@@ -44,7 +44,8 @@ aria2-rs/
 ├── cases/                     # app record --inputs JSONL（入 git；不含凭据）
 ├── downloads/                 # gitignore：--fresh 快照模板（.gitkeep 占位）
 ├── rust/app-cases/            # app record 产出（trycmd 文件），入 git
-└── bt-cases/                  # 阶段 4：13 条 BT app replay 录制根（入 git）
+├── bt-cases/                   # 阶段 4：13 条 BT app replay 录制根（入 git）
+└── metalink-cases/             # 阶段 5：14 条 Metalink app replay 录制根（入 git）
 ```
 
 隔离规则：
@@ -117,7 +118,7 @@ python3 test-env/gen_certs.py   # 写 test-env/certs/{ca,server}.{crt,key}
 
 - `manifest.json` 记录 `{"文件名": {"size", "sha256"}}`，**入 git**；`setup.sh` 每次重新生成并执行 `git diff --exit-code test-env/manifest.json` —— 确定性闸门，夹具漂移即失败。
 - 夹具本体不进 git（生成物），经 `--fresh` 快照进每个 case（§2.3）。
-阶段扩展点：RPC（阶段 3）复用 HTTP 端口；BT（阶段 4）`test-env/gen_bt_fixtures.py` 自制 `test-env/fixtures/bt/*.torrent`（bencode 确定性、infoHash 入 `catalogue.json`，可复现），trackers/peer 只绑 127.0.0.1（§3），**不接公网 tracker/DHT**；Metalink（阶段 5）增自制 XML。均遵循 §1.2「只用副本」。阶段 4 落点：`cases/bt.jsonl` → `bt-cases/rust/app-cases/`，13 条原版回放 13/13（G1）。ADR-002 未获 owner 确认前不领取 `bt-dht` / `bt-mse`。
+阶段扩展点：RPC（阶段 3）复用 HTTP 端口；BT（阶段 4）`test-env/gen_bt_fixtures.py` 自制 `test-env/fixtures/bt/*.torrent`（bencode 确定性、infoHash 入 `catalogue.json`，可复现），trackers/peer 只绑 127.0.0.1（§3），**不接公网 tracker/DHT**；Metalink（阶段 5）由 `test-env/gen_metalink_fixtures.py` 自制 `test-env/fixtures/metalink/*.meta4|*.metalink`（Metalink 3/4、多源、sha-1/sha-256/md5、metaurl、非法 XML，摘要按固定 pattern 计算），资源 URI 全为 loopback。均遵循 §1.2「只用副本」。阶段 4 落点：`cases/bt.jsonl` → `bt-cases/rust/app-cases/`，13 条原版回放 13/13（G1）。阶段 5 落点：`cases/metalink.jsonl` → `metalink-cases/rust/app-cases/`，14 条原版回放 14/14（G1）。ADR-002 未获 owner 确认前不领取 `bt-dht` / `bt-mse`。
 
 ## 6. 网络边界与强制手段（验收项 2 之一）
 
@@ -134,10 +135,12 @@ python3 test-env/gen_certs.py   # 写 test-env/certs/{ca,server}.{crt,key}
 3. **用例白名单防线**：cases 与录制品只允许 loopback URI；CI/评审闸门（并入 TELE-96 的 replay-report 流程）：
 
    ```sh
-   grep -rnE '(https?|ftp)://' rust/app-cases rpc-cases/rust/app-cases bt-cases cases \
-     | grep -vE '127\.0\.0\.1|localhost' \
+   grep -rnE '(https?|ftp)://' rust/app-cases rpc-cases/rust/app-cases bt-cases metalink-cases/rust/app-cases cases \
+     | grep -vE '127\.0\.0\.1|localhost|xmlns=' \
      && echo 'FAIL: non-loopback URI' && exit 1 || true
    ```
+
+   `xmlns=` 是 XML 命名空间标识符（如 Metalink 3 的 `http://www.metalinker.org/`），不是连接目标，故从白名单命中中排除；所有夹具与录制品中的实际连接 URI 仍必须是 loopback。
 
 DHT/PEX：阶段 1–3 不传任何 DHT/BT 参数；阶段 4 公共参数带 `--enable-dht=false`，唯一 DHT 用例 `bt-10-dht` 显式用 `--enable-dht=true --dht-entry-point=127.0.0.1:18086 --dht-listen-port=16881`，前门只绑定该 loopback UDP 端口并复现监听 NOTICE（ADR-002 D2），不访问任何 bootstrap 节点。
 

@@ -1,0 +1,13 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<metalink xmlns='urn:ietf:params:xml:ns:metalink'>
+  <file name='1kib.bin'>
+    <size>1024</size>
+    <hash type='md5'>b2ea9f7fcea831a4a63b213f41a8855b</hash>
+    <url>http://127.0.0.1:18080/1kib.bin</url>
+  </file>
+  <file name='empty.bin'>
+    <size>0</size>
+    <hash type='sha-256'>e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855</hash>
+    <url>http://127.0.0.1:18080/empty.bin</url>
+  </file>
+</metalink>

@@ -1,0 +1,4 @@
+bin.name = "aria2c"
+args = ["test-env/fixtures/metalink/bad-checksum.meta4"]
+status.code = 32
+fs.sandbox = true

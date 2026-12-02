@@ -105,8 +105,15 @@ class FixtureHandler(BaseHTTPRequestHandler):
         self._send(head_only=True)
 
 
+class FixtureServer(ThreadingHTTPServer):
+    # `app replay` runs cases in parallel; the stdlib default backlog of 5
+    # drops connections under a burst and makes otherwise deterministic
+    # downloads fail with "Connection reset by peer" (TELE-101).
+    request_queue_size = 128
+
+
 def serve(port, tls=False):
-    server = ThreadingHTTPServer(("127.0.0.1", port), FixtureHandler)
+    server = FixtureServer(("127.0.0.1", port), FixtureHandler)
     if tls:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(

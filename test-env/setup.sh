@@ -29,6 +29,9 @@ python3 test-env/gen_certs.py
 # --- Deterministic BitTorrent metainfo and peer swarm fixtures (stage 4). ---
 python3 test-env/gen_bt_fixtures.py >/dev/null
 
+# --- Deterministic Metalink XML fixtures for the stage-5 app-replay cases. ---
+python3 test-env/gen_metalink_fixtures.py
+
 # --- Deterministic fixtures: 256-byte cycle repeated to the requested size. ---
 python3 - <<'PY'
 import hashlib

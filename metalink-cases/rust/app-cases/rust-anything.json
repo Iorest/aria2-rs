@@ -1,0 +1,50 @@
+{
+  "schema": "rust-anything/app-cases@1",
+  "name": "aria2c",
+  "run": [
+    "test-env/replay-home.sh",
+    "env/aria2-1.37.0/bin/aria2c",
+    "--no-conf",
+    "--dir=downloads",
+    "--allow-overwrite=true",
+    "--auto-file-renaming=false",
+    "--all-proxy=http://127.0.0.1:9",
+    "--no-proxy=127.0.0.1,localhost",
+    "--max-tries=1",
+    "--retry-wait=0",
+    "--ca-certificate=test-env/certs/ca.crt",
+    "--summary-interval=0",
+    "--console-log-level=notice"
+  ],
+  "normalize": [
+    "timestamps"
+  ],
+  "normalizers": {
+    "argv0": "(?m)^[^\\n]*aria2c: unrecognized option [`\\x27]",
+    "date": "\\b\\d{2}/\\d{2}\\b",
+    "speed": "\\s+(?:n/a|[0-9]+(?:\\.[0-9]+)?[KMGTP]?i?B/s)",
+    "src-line": "\\[[A-Za-z0-9_.-]+\\.cc:\\d+\\]"
+  },
+  "timeout_secs": 120,
+  "fresh": [
+    "test-env/fixtures",
+    "test-env/certs",
+    "downloads"
+  ],
+  "recorded": [
+    "ml-01-local-v4",
+    "ml-02-local-v3",
+    "ml-03-multi-source",
+    "ml-04-two-files",
+    "ml-05-select-file",
+    "ml-06-relative-name",
+    "ml-07-check-integrity",
+    "ml-08-bad-checksum",
+    "ml-09-malformed-xml",
+    "ml-10-remote-follow-mem",
+    "ml-11-show-files",
+    "ml-12-show-files-metaurl",
+    "ml-13-throttle",
+    "ml-14-two-metalinks-j2"
+  ]
+}
