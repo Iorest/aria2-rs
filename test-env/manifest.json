@@ -79,6 +79,18 @@
     "sha256": "fc4f79428d0f2115f58dda97e2c2db09d3b068fdc7c1904b247d13d01691b1ad",
     "size": 20
   },
+  "http/cuid-range-retry.meta4": {
+    "sha256": "e09861afbf9cdcaa8f8206fce4e114334042023b9dd812d20514431f11fab06e",
+    "size": 210
+  },
+  "http/cuid-second-resource-404.meta4": {
+    "sha256": "b5afba4d788cfc0736009124c0dd6afa864049d419bb13872933c0019cdddea5",
+    "size": 285
+  },
+  "http/cuid-two-entries-404.meta4": {
+    "sha256": "1361de5bf5e4bb366a913363b4e777099ce5c38fc772746ce51154fb14c791f0",
+    "size": 307
+  },
   "http/empty.bin": {
     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "size": 0
@@ -198,6 +210,18 @@
   "metalink/bad-checksum.meta4": {
     "sha256": "407c8f92fad306f2098323cf52fe34de9b3edf602cf86bbdc98ee4d150d55a6d",
     "size": 303
+  },
+  "metalink/cuid-range-retry.meta4": {
+    "sha256": "e09861afbf9cdcaa8f8206fce4e114334042023b9dd812d20514431f11fab06e",
+    "size": 210
+  },
+  "metalink/cuid-second-resource-404.meta4": {
+    "sha256": "b5afba4d788cfc0736009124c0dd6afa864049d419bb13872933c0019cdddea5",
+    "size": 285
+  },
+  "metalink/cuid-two-entries-404.meta4": {
+    "sha256": "1361de5bf5e4bb366a913363b4e777099ce5c38fc772746ce51154fb14c791f0",
+    "size": 307
   },
   "metalink/malformed.meta4": {
     "sha256": "2575103471b92d2096c22e17237870918041cb5b464774ef14996de855c5f296",

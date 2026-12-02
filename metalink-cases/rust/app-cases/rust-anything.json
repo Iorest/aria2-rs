@@ -2,7 +2,6 @@
   "schema": "rust-anything/app-cases@1",
   "name": "aria2c",
   "run": [
-    "test-env/replay-home.sh",
     "env/aria2-1.37.0/bin/aria2c",
     "--no-conf",
     "--dir=downloads",
@@ -60,6 +59,9 @@
     "ml-27-all-404",
     "ml-28-no-size-truncated",
     "ml-29-404-then-switch",
-    "ml-30-status-401"
+    "ml-30-status-401",
+    "ml-31-cuid-range-retry",
+    "ml-32-cuid-second-resource-404",
+    "ml-33-cuid-two-entries-404"
   ]
 }

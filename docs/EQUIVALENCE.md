@@ -35,7 +35,7 @@
 | E1 | 退出码 0–32 | 完全一致 | 一等接口，文档化且确定性（按「最后遇到的错误」返回） | MAN「EXIT STATUS」；`src/error_code.h` `error_code::Value` | EQ-E1：每个错误类 fixture 各断言一个码 |
 | E2 | stdout 终态汇总（`Download Results:` 表 + `Status Legend:`） | 归一化后一致（N1–N4、N8） | 表格结构、状态串（`OK`/`ERR`/`INPR`/`RM`，4 字符宽）、分隔线格式确定性；avg speed 与 gid 列随时序/GID 随机变化 | `src/RequestGroupMan.cc` `showDownloadResults`（表头 `gid|stat|avg speed|path/URI`，path 列 55 字符截断）；`src/RequestGroupMan.cc` `getStatusStr` | EQ-E2 golden |
 | E3 | stdout 进度读出（console readout） | 归一化后一致（N1–N5、N8、N9） | 格式确定性（单任务 `[#gid done/total(%) CN:n …]`，多任务 compact 形式、`[FileAlloc:#gid …]`/`[Checksum:#gid …]` 段），数值与节拍随时序变化；非 TTY 下每秒一行 | `src/ConsoleStatCalc.cc` `printProgress`/`printProgressCompact`/`calculateStat`（gid 缩写=前 6 hex，`src/GroupId.cc` `toAbbrevHex`） | EQ-E3 golden（非 TTY 运行） |
-| E4 | stdout 通知/日志行（console logger，NOTICE 及以上） | 归一化后一致（N1、N2、N8、N9） | 消息文本确定性（如 `Download complete: %s`）；与读出行的交错随时序变化 → 按 N9 先剥读出行再比序 | `src/Logger.cc`（console sink → stdout）；`src/message.h`（消息文案） | EQ-E4 golden |
+| E4 | stdout 通知/日志行（console logger，NOTICE 及以上） | 归一化后一致（N1、N2、N8、N9、N13） | 消息文本确定性（如 `Download complete: %s`）；与读出行的交错随时序变化 → 按 N9 先剥读出行再比序；CUID 为进程内标识 → 按 N13 归一 | `src/Logger.cc`（console sink → stdout）；`src/message.h`（消息文案） | EQ-E4 golden |
 | E5 | stderr（用法/参数错误/致命异常） | 归一化后一致（N2） | 用法文本与错误消息确定性；路径与程序名归一化 | `src/option_processing.cc`（`global::cerr()` 输出） | EQ-E5 golden |
 | E6 | `--stderr=true` 行为 | 完全一致 | 开关语义固定：console 输出整体改写 stderr | `src/console.cc` `redirectStdoutToStderr`；`src/option_processing.cc`；MAN `--stderr` | EQ-E6 |
 | E7 | `--version` | 不比较 | 版本号与编译特性列表属于实现自身身份（aria2-rs 报自己的版本），不属下载行为契约；协议能力由功能测试覆盖 | `aria2c --version` 输出 | 仅断言 exit 0 |
@@ -94,8 +94,10 @@ E9 在 RPC 的落点（TELE-117 黑盒差分）：`addUri` 的 `out` 非空白�
 | N10 | 行尾空白剥除；不折叠空行（空行是格式的一部分）。 |
 | N11 | 源码位置：aria2 错误行里的 `[File.cc:<line>]` 行号随构建平台不同（实测 macOS/Ubuntu 相差 1–3）→ `<SRCLINE>`；文件名、错误码、URI、消息正文不归一。 |
 | N12 | getopt 用法错误：argv[0] 的绝对路径/程序名差异，以及未知选项的开引号（` vs '）→ `<ARGV0>`；选项名、闭引号、退出码逐字比对。 |
-
+| N13 | CUID：`CUID#\d+` → `CUID#[..]`。CUID 与 GID 同属进程内标识（aria2 按 RequestGroup 分配，实测 7/8/10/12/13 随并发与源数漂移），用户不可见；错误行里的文件名、errorCode、URI、消息正文与退出码仍逐字比对。落地方式：golden 的 CUID 数字位写 trycmd 通配符 `[..]`（保留 `CUID#` 前缀），两侧实跑输出均以该通配符比对；rust-anything 的具名 normalizer 会把整个正则命中替换为 `[..]`、丢掉前缀，故本规则不注册具名 normalizer。 |
 N11/N12 的依据：owner 2026-11-27T15:00:10Z 授权统筹「自主推进」，统筹 15:36:56Z 在 TELE-97 内裁决 argv0 引号归一化，随后沿用同一机制处理 N11 与 N4 的日期差异；属于 E5（stderr）在 §2 的「归一化后一致」。若 owner 后续要求逐条确认 N11/date，按 §7 契约变更流程补确认，不静默扩大口径。对应实现只在比对两侧替换，不修改实现代码或闸门。`speed`/`timestamps` 分别归入 N3/N4。
+
+N13 的依据：明镜 2026-12-01T19:04:24Z 在 TELE-101 报出 CUID 三种形状与 aria2 RequestGroup 分配规则无法用固定计数复刻；owner 2026-12-02 授权统筹定案，统筹 2026-12-02T09:05:52Z 在 TELE-101 采用成本最低的 (a) 方案（纳入归一化，与 N1 的 GID 同类），并要求按 §7 回填本契约、补录三种形状、重录 golden 后交复审。owner 保留 PR 最终确认权。
 
 ## 5. 反作弊与实现纪律（PR 硬门）
 

@@ -135,7 +135,7 @@ jobs:
           }'
 
 
-      - name: G4 - Metalink fallback stays at the recorded 1/29 baseline
+      - name: G4 - Metalink fallback stays below 5% (recorded 1/33 baseline)
         run: |
           fb=$(sed -n 's/^Fallback rate: [0-9.]*% (\([0-9]*\)\/[0-9]*.*/\1/p' metalink-cases/rust/app-cases/replay-report.md)
           total=$(sed -n 's/^Fallback rate: [0-9.]*% ([0-9]*\/\([0-9]*\).*/\1/p' metalink-cases/rust/app-cases/replay-report.md)

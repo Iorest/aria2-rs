@@ -1,0 +1,4 @@
+bin.name = "aria2c"
+args = ["--allow-overwrite=true", "-j1", "test-env/fixtures/metalink/cuid-two-entries-404.meta4"]
+status.code = 3
+fs.sandbox = true

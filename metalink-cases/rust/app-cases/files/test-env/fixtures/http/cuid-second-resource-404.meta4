@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<metalink xmlns='urn:ietf:params:xml:ns:metalink'>
+  <file name='second.bin'>
+    <size>1024</size>
+    <url priority='1'>http://127.0.0.1:18080/status/404</url>
+    <url priority='2'>http://localhost:18080/status/404</url>
+  </file>
+</metalink>

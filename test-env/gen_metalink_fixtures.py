@@ -253,6 +253,40 @@ def main():
         "</metalink>\n"
     )
 
+    # CUID shapes from the 19:04Z review: CL != <size> retry on one URI, a
+    # second 404 resource, and two entries failing under -j1. CUID numbers
+    # themselves are normalized per EQUIVALENCE N13.
+    fixtures["cuid-range-retry.meta4"] = (
+        "<?xml version='1.0' encoding='UTF-8'?>\n"
+        f"<metalink xmlns='{V4_NS}'>\n"
+        "  <file name='range.bin'>\n"
+        "    <size>1048576</size>\n"
+        f"    <url>{BASE}/1kib.bin</url>\n"
+        "  </file>\n"
+        "</metalink>\n"
+    )
+    fixtures["cuid-second-resource-404.meta4"] = (
+        "<?xml version='1.0' encoding='UTF-8'?>\n"
+        f"<metalink xmlns='{V4_NS}'>\n"
+        "  <file name='second.bin'>\n"
+        "    <size>1024</size>\n"
+        f"    <url priority='1'>{BASE}/status/404</url>\n"
+        f"    <url priority='2'>{LOCALHOST}/status/404</url>\n"
+        "  </file>\n"
+        "</metalink>\n"
+    )
+    fixtures["cuid-two-entries-404.meta4"] = (
+        "<?xml version='1.0' encoding='UTF-8'?>\n"
+        f"<metalink xmlns='{V4_NS}'>\n"
+        "  <file name='first.bin'><size>1024</size>\n"
+        f"    <url>{BASE}/status/404</url>\n"
+        "  </file>\n"
+        "  <file name='second.bin'><size>1024</size>\n"
+        f"    <url>{LOCALHOST}/status/404</url>\n"
+        "  </file>\n"
+        "</metalink>\n"
+    )
+
     for name, xml in fixtures.items():
         (ML / name).write_text(xml, encoding="utf-8")
         # The HTTP copy backs the --follow-metalink=mem remote case; the
