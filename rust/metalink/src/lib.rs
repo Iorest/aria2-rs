@@ -102,6 +102,55 @@ enum Field {
     Url(Resource),
     Metaurl(Metaurl),
 }
+
+/// aria2@1.37.0 pushes a skip state for any child its current parser state
+/// does not recognize; the whole subtree is then ignored. Keep the element
+/// path instead of matching local names globally, so a misplaced `<url>` or
+/// `<hash>` is dropped exactly like the original.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ctx {
+    Document,
+    Root,
+    Files,
+    File,
+    Verification,
+    Resources,
+    Leaf,
+    Skip,
+}
+
+fn classify(parent: Ctx, name: &str, version: MetalinkVersion) -> Ctx {
+    let is = |expected: &str| name == expected;
+    match parent {
+        Ctx::Document => {
+            if is("metalink") { Ctx::Root } else { Ctx::Skip }
+        }
+        Ctx::Root => match version {
+            MetalinkVersion::V4 => {
+                if is("file") { Ctx::File } else { Ctx::Skip }
+            }
+            MetalinkVersion::V3 => {
+                if is("files") { Ctx::Files } else { Ctx::Skip }
+            }
+        },
+        Ctx::Files => {
+            if is("file") { Ctx::File } else { Ctx::Skip }
+        }
+        Ctx::File => match version {
+            MetalinkVersion::V4 if is("size") || is("hash") || is("url") || is("metaurl") => {
+                Ctx::Leaf
+            }
+            MetalinkVersion::V3 if is("size") => Ctx::Leaf,
+            MetalinkVersion::V3 if is("verification") => Ctx::Verification,
+            MetalinkVersion::V3 if is("resources") => Ctx::Resources,
+            _ => Ctx::Skip,
+        },
+        Ctx::Verification if version == MetalinkVersion::V3 && is("hash") => Ctx::Leaf,
+        Ctx::Resources if version == MetalinkVersion::V3 && is("url") => Ctx::Leaf,
+        Ctx::Leaf | Ctx::Verification | Ctx::Resources | Ctx::Skip => Ctx::Skip,
+    }
+}
+
 fn attr(element: &quick_xml::events::BytesStart<'_>, name: &str) -> Option<String> {
     element
         .attributes()
@@ -149,9 +198,10 @@ fn apply(entry: &mut Entry, pending: Field, text: &str) {
     }
 }
 
-/// Parse a Metalink 3 or Metalink 4 (RFC 5854) document. XML namespaces are
-/// ignored for element matching (both dialects use the same local names), but
-/// the root attributes give the dialect so callers can branch on it.
+/// Parse a Metalink 3 or Metalink 4 (RFC 5854) document. The element path
+/// decides which children are data, matching the original's SAX state machine:
+/// v4 reads `<url>`/`<hash>` only directly under `<file>`, v3 reads `<url>`
+/// only under `<resources>` and `<hash>` only under `<verification>`.
 pub fn parse(input: &[u8]) -> Result<Metalink, ParseError> {
     let text = std::str::from_utf8(input).map_err(|_| ParseError::Malformed)?;
     let mut reader = Reader::from_str(text);
@@ -159,30 +209,40 @@ pub fn parse(input: &[u8]) -> Result<Metalink, ParseError> {
     let mut entries = Vec::new();
     let mut current: Option<Entry> = None;
     let mut pending: Option<Field> = None;
+    let mut stack = vec![Ctx::Document];
 
     loop {
         let event = reader.read_event().map_err(|_| ParseError::Malformed)?;
+        let parent = *stack.last().expect("document context is never popped");
         match event {
             Event::Eof => break,
             Event::Start(element) => {
-                if element.local_name().as_ref() == "metalink" {
+                let name = element.local_name();
+                let ctx = classify(parent, name.as_ref(), version);
+                if parent == Ctx::Document {
                     let declared = attr(&element, "version").unwrap_or_default();
                     let xmlns = attr(&element, "xmlns").unwrap_or_default();
                     if declared == "3.0" || xmlns.contains("www.metalinker.org") {
                         version = MetalinkVersion::V3;
                     }
                 }
-                if element.local_name().as_ref() == "file" {
-                    current = Some(Entry::new(attr(&element, "name").unwrap_or_default()));
-                } else if current.is_some() {
-                    pending = field(&element);
+                match ctx {
+                    Ctx::File => current = Some(Entry::new(attr(&element, "name").unwrap_or_default())),
+                    Ctx::Leaf => pending = field(&element),
+                    _ => {}
                 }
+                stack.push(ctx);
             }
             Event::Empty(element) => {
-                if element.local_name().as_ref() == "file" {
-                    entries.push(Entry::new(attr(&element, "name").unwrap_or_default()));
-                } else if let (Some(entry), Some(found)) = (current.as_mut(), field(&element)) {
-                    apply(entry, found, "");
+                let name = element.local_name();
+                match classify(parent, name.as_ref(), version) {
+                    Ctx::File => entries.push(Entry::new(attr(&element, "name").unwrap_or_default())),
+                    Ctx::Leaf => {
+                        if let (Some(entry), Some(found)) = (current.as_mut(), field(&element)) {
+                            apply(entry, found, "");
+                        }
+                    }
+                    _ => {}
                 }
             }
             Event::Text(text) => {
@@ -190,25 +250,30 @@ pub fn parse(input: &[u8]) -> Result<Metalink, ParseError> {
                 let value = quick_xml::escape::unescape(&raw)
                     .map_err(|_| ParseError::Malformed)?
                     .into_owned();
-                if let (Some(entry), Some(found)) = (current.as_mut(), pending.take()) {
+                if stack.last() == Some(&Ctx::Leaf)
+                    && let (Some(entry), Some(found)) = (current.as_mut(), pending.take())
+                {
                     apply(entry, found, &value);
                 }
             }
-            Event::End(element) => {
-                if element.local_name().as_ref() == "file"
-                    && let Some(entry) = current.take()
-                    && !entry.name.is_empty()
-                {
-                    entries.push(entry);
+            Event::End(_) => {
+                match stack.pop() {
+                    Some(Ctx::File) => {
+                        if let Some(entry) = current.take()
+                            && !entry.name.is_empty()
+                        {
+                            entries.push(entry);
+                        }
+                    }
+                    Some(Ctx::Leaf) => pending = None,
+                    _ => {}
                 }
-                pending = None;
             }
             _ => {}
         }
     }
     Ok(Metalink { version, entries })
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,5 +367,53 @@ mod tests {
         for good in ["1kib.bin", "sub/1kib.bin", "a b.bin", "a&b.bin"] {
             assert!(!bad_file_name(good), "must accept {good:?}");
         }
+    }
+
+    // aria2@1.37.0 MetalinkParserStateV4Impl.cc:225 and
+    // MetalinkParserStateV3Impl.cc:132 push a skip state for unknown children,
+    // so a misplaced element (and its whole subtree) is silently ignored.
+    #[test]
+    fn ignores_v4_url_nested_in_resources() {
+        let xml = br#"<?xml version='1.0'?>
+<metalink xmlns='urn:ietf:params:xml:ns:metalink'>
+  <file name='r1.bin'>
+    <size>1024</size>
+    <resources><url>http://127.0.0.1:18080/1kib.bin</url></resources>
+  </file>
+</metalink>"#;
+        let parsed = parse(xml).unwrap();
+        assert_eq!(parsed.entries.len(), 1);
+        assert!(parsed.entries[0].urls.is_empty());
+    }
+
+    #[test]
+    fn ignores_v3_url_direct_under_file() {
+        let xml = br#"<?xml version='1.0'?>
+<metalink version='3.0' xmlns='http://www.metalinker.org/'>
+  <files>
+    <file name='r2.bin'>
+      <size>1024</size>
+      <url type='http'>http://127.0.0.1:18080/1kib.bin</url>
+    </file>
+  </files>
+</metalink>"#;
+        let parsed = parse(xml).unwrap();
+        assert_eq!(parsed.entries.len(), 1);
+        assert!(parsed.entries[0].urls.is_empty());
+    }
+
+    #[test]
+    fn ignores_v4_hash_nested_in_verification() {
+        let xml = br#"<?xml version='1.0'?>
+<metalink xmlns='urn:ietf:params:xml:ns:metalink'>
+  <file name='r3.bin'>
+    <size>1024</size>
+    <url>http://127.0.0.1:18080/1kib.bin</url>
+    <verification><hash type='sha-1'>0000000000000000000000000000000000000000</hash></verification>
+  </file>
+</metalink>"#;
+        let parsed = parse(xml).unwrap();
+        assert_eq!(parsed.entries.len(), 1);
+        assert!(parsed.entries[0].hashes.is_empty());
     }
 }

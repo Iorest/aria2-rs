@@ -287,6 +287,39 @@ def main():
         "</metalink>\n"
     )
 
+    # Review 2026-12-02 19:05Z: misplaced elements must be silently ignored,
+    # as aria2's SAX state machine pushes a skip state for unknown children.
+    fixtures["misplaced-v4-resources-url.meta4"] = (
+        "<?xml version='1.0' encoding='UTF-8'?>\n"
+        f"<metalink xmlns='{V4_NS}'>\n"
+        "  <file name='r1.bin'>\n"
+        "    <size>1024</size>\n"
+        f"    <resources><url>{BASE}/1kib.bin</url></resources>\n"
+        "  </file>\n"
+        "</metalink>\n"
+    )
+    fixtures["misplaced-v3-direct-url.meta4"] = (
+        "<?xml version='1.0' encoding='UTF-8'?>\n"
+        f"<metalink version='3.0' xmlns='{V3_NS}'>\n"
+        "  <files>\n"
+        "    <file name='r2.bin'>\n"
+        "      <size>1024</size>\n"
+        f"      <url type='http'>{BASE}/1kib.bin</url>\n"
+        "    </file>\n"
+        "  </files>\n"
+        "</metalink>\n"
+    )
+    fixtures["misplaced-v4-verification-hash.meta4"] = (
+        "<?xml version='1.0' encoding='UTF-8'?>\n"
+        f"<metalink xmlns='{V4_NS}'>\n"
+        "  <file name='r3.bin'>\n"
+        "    <size>1024</size>\n"
+        f"    <url>{BASE}/1kib.bin</url>\n"
+        "    <verification><hash type='sha-1'>0000000000000000000000000000000000000000</hash></verification>\n"
+        "  </file>\n"
+        "</metalink>\n"
+    )
+
     for name, xml in fixtures.items():
         (ML / name).write_text(xml, encoding="utf-8")
         # The HTTP copy backs the --follow-metalink=mem remote case; the

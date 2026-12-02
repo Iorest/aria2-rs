@@ -1,14 +1,12 @@
 
 [..] [..] [[1;32mNOTICE[0m] Downloading 1 item(s)
-...
+
 [..] [..] [[1;31mERROR[0m] CUID#[..] - Download aborted. URI=http://127.0.0.1:18080/missing.bin
-...
 Exception: [AbstractCommand.cc:[..] errorCode=3 URI=http://127.0.0.1:18080/missing.bin
-...
   -> [HttpSkipResponseCommand.cc:[..] errorCode=3 Resource not found
-...
+
 [..] [..] [[1;32mNOTICE[0m] Download GID#[..] not complete: downloads/gone.bin
-...
+
 Download Results:
 gid   |stat|avg speed  |path/URI
 ======+====+===========+=======================================================

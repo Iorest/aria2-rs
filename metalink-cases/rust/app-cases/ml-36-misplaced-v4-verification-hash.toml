@@ -1,0 +1,4 @@
+bin.name = "aria2c"
+args = ["--allow-overwrite=true", "test-env/fixtures/metalink/misplaced-v4-verification-hash.meta4"]
+status.code = 0
+fs.sandbox = true

@@ -62,6 +62,9 @@
     "ml-30-status-401",
     "ml-31-cuid-range-retry",
     "ml-32-cuid-second-resource-404",
-    "ml-33-cuid-two-entries-404"
+    "ml-33-cuid-two-entries-404",
+    "ml-34-misplaced-v4-resources-url",
+    "ml-35-misplaced-v3-direct-url",
+    "ml-36-misplaced-v4-verification-hash"
   ]
 }

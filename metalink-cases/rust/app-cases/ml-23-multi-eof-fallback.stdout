@@ -1,12 +1,11 @@
 
 [..] [..] [[1;32mNOTICE[0m] Downloading 1 item(s)
-...
+
 [..] [..] [[1;31mERROR[0m] CUID#[..] - Download aborted. URI=http://127.0.0.1:18080/trunc/1mib.bin/524288
-...
 Exception: [DownloadCommand.cc:[..] errorCode=1 Got EOF from the server.
-...
+
 [..] [..] [[1;32mNOTICE[0m] Download complete: downloads/multi.bin
-...
+
 Download Results:
 gid   |stat|avg speed  |path/URI
 ======+====+===========+=======================================================

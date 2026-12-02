@@ -235,6 +235,7 @@ fn report_malformed() {
 enum Failure {
     Checksum,
     FileExists,
+    NoResource,
     Eof(String),
     Http { uri: String, status: u16 },
     InvalidRange {
@@ -335,6 +336,15 @@ fn report(items: &[Item], memory: Option<&str>) {
                         &item.gid_full,
                         &item.path,
                     );
+                }
+                Some(Failure::NoResource) => {
+                    // aria2 reports an entry with no usable resource only as
+                    // "not complete"; there is no exception/error chain.
+                    out.push_str(&format!(
+                        "{date} {time} [{NOTICE}] Download GID#{} not complete: {}\n",
+                        item.gid_full, item.path
+                    ));
+                    out.push('\n');
                 }
                 _ => {
                     // aria2@1.37.0 src/message.h MSG_CHECKSUM_ERROR, errorCode=32.
@@ -689,6 +699,18 @@ fn prepare_entry(entry: &Entry, args: &Args) -> Option<Prepared> {
     // keeps a usedHosts set: after an EOF on a host another resource on that
     // host is skipped, while a different host is resumed with Range from the
     // bytes already received. HTTP errors do not mark a host as used.
+    // An entry whose resources were all dropped by the parser (e.g. a URL in
+    // the wrong container) fails as a normal item, not by falling back.
+    if entry.urls.is_empty() {
+        return Some(Prepared {
+            path,
+            bytes: Vec::new(),
+            ok: false,
+            renamed: false,
+            failure: Some(Failure::NoResource),
+            warnings: Vec::new(),
+        });
+    }
     let mut resources: Vec<_> = entry.urls.iter().collect();
     resources.sort_by_key(|url| url.priority.unwrap_or(0));
     let mut total = entry.size.unwrap_or(0);
@@ -888,11 +910,10 @@ pub fn try_run(argv: &[OsString]) -> Option<ExitCode> {
     }
     if entries.is_empty()
         || entries.iter().any(|entry| {
-            entry.urls.is_empty()
-                || entry
-                    .hashes
-                    .iter()
-                    .any(|hash| checksum_matches(&hash.kind, "", &[]).is_none())
+            entry
+                .hashes
+                .iter()
+                .any(|hash| checksum_matches(&hash.kind, "", &[]).is_none())
         })
     {
         return None;
@@ -933,6 +954,15 @@ pub fn try_run(argv: &[OsString]) -> Option<ExitCode> {
                         1 << 20,
                     );
                 }
+                Some(Failure::NoResource) => {
+                    // No URL list: aria2 still creates the 0-byte target and a
+                    // plain control file for the declared size (E11/E12).
+                    let _ = crate::engine::write_control_file(
+                        &ready.path,
+                        entry.size.unwrap_or(0),
+                        1 << 20,
+                    );
+                }
                 _ => {}
             }
         }
@@ -955,10 +985,11 @@ pub fn try_run(argv: &[OsString]) -> Option<ExitCode> {
         .rev()
         .find(|item| !item.ok)
         .and_then(|item| match &item.failure {
+            Some(Failure::Checksum) => Some(32),
             Some(Failure::FileExists) => Some(13),
             Some(Failure::Eof(_)) => Some(1),
             Some(Failure::InvalidRange { .. }) => Some(8),
-            Some(Failure::Checksum) => Some(32),
+            Some(Failure::NoResource) => Some(1),
             Some(Failure::Http { status, .. }) => Some(http_error_code(*status) as u8),
             None => None,
         });

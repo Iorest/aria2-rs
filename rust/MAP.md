@@ -33,7 +33,7 @@
 | `bt-dht` | DHT（BEP-5） | none | 4 | open |
 | `bt-tracker` | HTTP/UDP tracker（BEP-15）announce/scrape | none | 4 | done（claimed by TELE-100 2026-11-30：`test-env/bt_local.py` loopback 差分 + 契约测试全绿；HTTP announce/scrape 由前门应答，UDP 按 pinned 原版的 `udp is not supported yet.` 口径处理） |
 | `bt-mse` | MSE 加密握手（rc4 + num-bigint） | none | 4 | open |
-| `metalink` | Metalink 3/4 语义（quick-xml + 摘要组合件） | none | 5 | done（claimed by TELE-101 2026-12-01：解析 6/6 契约测试 + clippy 通过；前门 `metalink-cases/` 33/33、fallback 3.0%，CUID N13 归一） |
+| `metalink` | Metalink 3/4 语义（quick-xml + 摘要组合件） | none | 5 | done（claimed by TELE-101 2026-12-01：解析 9/9 契约测试 + clippy 通过；前门 `metalink-cases/` 36/36、fallback 2.8%，CUID N13 归一与错位元素跳过） |
 
 ### 3.2 引擎与共享底座单元（切分待阶段 1 plan 定稿后回填；划分依据 `docs/ARCHITECTURE.md` §1/§2.6）
 
@@ -59,7 +59,7 @@
 **阶段 3 RPC wire（2026-11-28，TELE-99）**：新增独立录制根 `rpc-cases/`（28 例：JSON-RPC POST/GET/JSONP/批量/错误码/token + XML-RPC 方言含 `&amp;`/`&lt;`/hex 实体），原版回放 28/28，Rust 前门回放 28/28、fallback=0.0%（0/28）。跨通道合并 fallback = 79/(185+28) = **37.1%**，低于阶段 2 基线 42.7%；CLI 通道仍为 185/185、42.7%（79/185）。WebSocket 通知未纳入本批录制（工具 `--http` 无法表达多帧连接），E17 载荷口径与原版源码存在冲突，待契约裁定后另案处理。
 **阶段 4 BT wire（2026-11-30，TELE-100）**：新增独立录制根 `bt-cases/`（13 条：本地 torrent、magnet、`-j2`、`-T` 混跑、select-file、index-out、seed 条件、tracker 替换、DHT、加密、非法 metainfo、`-S`），原版回放 13/13，Rust 前门回放 13/13、fallback=15.4%（2/13，magnet 元数据发现与非法 metainfo 错误路径仍交原版）。跨通道合并 fallback = (79+0+2)/(185+30+13) = **35.5%**，低于阶段 3 基线 37.1%；BT 正向用例 11/13 由 Rust 前门实际应答。DHT 监听 NOTICE 由绑定 loopback UDP 端口复现，未实现节点发现（`bt-dht` 仍 open，ADR-002）。
 
-**阶段 5 Metalink wire（2026-12-01 首录，2026-12-02 N13 补录）**：新增独立录制根 `metalink-cases/`（33 例：手册 Metalink Download 全部 + `-V` 修复 + Throttle，自制 XML 覆盖 Metalink 3/4、多源、sha-1/sha-256/md5、metaurl、相对路径与非法 XML；多轮审查/验收补录目录穿越本地/远端、首个 entry 校验失败、自动改名、既不许覆盖也不许改名（单条与多 entry）、成功在前失败在后、服务器提前断开 EOF、跨主机截断后 Range 换源、混排失败取最后一个 errorCode、同主机不换源、全源截断 errorCode=8、全 404 errorCode=3、401 errorCode=24、缺 size、404 换源通知、CL 与 size 不符时的 Range 重试，以及 CUID 三形状：单 URI CL≠size 重试、第二 resource 404、多 entry 404）。原版回放 33/33，Rust 前门回放 33/33，**fallback rate = 3.0%（1/33）**；唯一回落用例 `ml-13-throttle`（`--max-download-limit` 属 EQUIVALENCE E20/E21 时序/性能面，本阶段不实现）。低于阶段 4 BT 根 15.4% 与阶段 3 合并 37.1% 基线；CI G4 已收紧到 5.0% 以捕获新增回落；CLI 185/185（42.7%）、RPC 30/30（0%）不回退。CUID 按 EQUIVALENCE N13 归一（桥接明镜 19:04Z 口径阻塞；owner 经统筹 09:05Z 定案）。
+**阶段 5 Metalink wire（2026-12-01 首录，2026-12-02 N13 与错位元素补录）**：新增独立录制根 `metalink-cases/`（36 例：手册 Metalink Download 全部 + `-V` 修复 + Throttle，自制 XML 覆盖 Metalink 3/4、多源、sha-1/sha-256/md5、metaurl、相对路径与非法 XML；多轮审查/验收补录目录穿越本地/远端、首个 entry 校验失败、自动改名、既不许覆盖也不许改名（单条与多 entry）、成功在前失败在后、服务器提前断开 EOF、跨主机截断后 Range 换源、混排失败取最后一个 errorCode、同主机不换源、全源截断 errorCode=8、全 404 errorCode=3、401 errorCode=24、缺 size、404 换源通知、CL 与 size 不符时的 Range 重试、CUID 三形状（单 URI CL≠size 重试、第二 resource 404、多 entry 404）与错位元素三形状（v4 resources 内 URL、v3 直挂 URL、v4 verification 内 hash；按原版 SAX 跳过状态忽略，无资源项按 errorCode=1 + 0 字节产物 + 39 字节控制文件处理））。原版回放 36/36，Rust 前门回放 36/36，**fallback rate = 2.8%（1/36）**；唯一回落用例 `ml-13-throttle`（`--max-download-limit` 属 EQUIVALENCE E20/E21 时序/性能面，本阶段不实现）。低于阶段 4 BT 根 15.4% 与阶段 3 合并 37.1% 基线；CI G4 已收紧到 5.0% 以捕获新增回落；CLI 185/185（42.7%）、RPC 51/51（0%）不回退。CUID 按 EQUIVALENCE N13 归一（桥接明镜 19:04Z 口径阻塞；owner 经统筹 09:05Z 定案）。
 
 ## 4. Claim 规则
 

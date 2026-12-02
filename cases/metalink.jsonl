@@ -31,3 +31,6 @@
 {"name":"ml-31-cuid-range-retry","args":["--allow-overwrite=true","test-env/fixtures/metalink/cuid-range-retry.meta4"]}
 {"name":"ml-32-cuid-second-resource-404","args":["--allow-overwrite=true","test-env/fixtures/metalink/cuid-second-resource-404.meta4"]}
 {"name":"ml-33-cuid-two-entries-404","args":["--allow-overwrite=true","-j1","test-env/fixtures/metalink/cuid-two-entries-404.meta4"]}
+{"name":"ml-34-misplaced-v4-resources-url","args":["--allow-overwrite=true","test-env/fixtures/metalink/misplaced-v4-resources-url.meta4"]}
+{"name":"ml-35-misplaced-v3-direct-url","args":["--allow-overwrite=true","test-env/fixtures/metalink/misplaced-v3-direct-url.meta4"]}
+{"name":"ml-36-misplaced-v4-verification-hash","args":["--allow-overwrite=true","test-env/fixtures/metalink/misplaced-v4-verification-hash.meta4"]}

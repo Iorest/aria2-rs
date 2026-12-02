@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<metalink version='3.0' xmlns='http://www.metalinker.org/'>
+  <files>
+    <file name='r2.bin'>
+      <size>1024</size>
+      <url type='http'>http://127.0.0.1:18080/1kib.bin</url>
+    </file>
+  </files>
+</metalink>
