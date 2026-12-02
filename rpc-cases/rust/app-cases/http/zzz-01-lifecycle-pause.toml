@@ -1,0 +1,15 @@
+[request]
+method = "POST"
+path = "/jsonrpc"
+body = '[{"id":101,"method":"aria2.addUri","params":["token:local-rpc-test-only",["http://127.0.0.1:18080/1mib.bin"]]},{"id":102,"method":"aria2.pauseAll","params":["token:local-rpc-test-only"]},{"id":103,"method":"aria2.tellWaiting","params":["token:local-rpc-test-only",0,10]}]'
+
+[request.headers]
+Content-Type = "application/json"
+
+[response]
+status = 200
+
+[response.headers]
+cache-control = "no-cache"
+content-type = "application/json-rpc"
+expires = "[..]"

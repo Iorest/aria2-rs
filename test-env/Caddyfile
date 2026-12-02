@@ -4,6 +4,15 @@
 
 :18080 {
 	root * test-env/fixtures/http
+	handle /status/401 {
+		respond 401
+	}
+	handle /status/403 {
+		respond 403
+	}
+	handle /status/500 {
+		respond 500
+	}
 	handle /trunc/* {
 		reverse_proxy 127.0.0.1:18081
 	}
@@ -13,6 +22,15 @@
 :18443 {
 	root * test-env/fixtures/http
 	tls test-env/certs/server.crt test-env/certs/server.key
+	handle /status/401 {
+		respond 401
+	}
+	handle /status/403 {
+		respond 403
+	}
+	handle /status/500 {
+		respond 500
+	}
 	handle /trunc/* {
 		reverse_proxy 127.0.0.1:18081
 	}
