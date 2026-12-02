@@ -1,12 +1,14 @@
 
 [..] [..] [[1;32mNOTICE[0m] Downloading 1 item(s)
-
+...
 [..] [..] [[1;31mERROR[0m] CUID#[..] - Download aborted. URI=http://127.0.0.1:18080/status/401
+...
 Exception: [AbstractCommand.cc:[..] errorCode=24 URI=http://127.0.0.1:18080/status/401
+...
   -> [HttpSkipResponseCommand.cc:[..] errorCode=24 Authorization failed.
-
+...
 [..] [..] [[1;32mNOTICE[0m] Download GID#[..] not complete: downloads/denied.bin
-
+...
 Download Results:
 gid   |stat|avg speed  |path/URI
 ======+====+===========+=======================================================

@@ -1,15 +1,16 @@
 
 [..] [..] [[1;32mNOTICE[0m] Downloading 2 item(s)
-
+...
 [..] [..] [[1;32mNOTICE[0m] Verification finished successfully. file=downloads/1kib.bin
-
+...
 [..] [..] [[1;32mNOTICE[0m] Download complete: downloads/1kib.bin
-
+...
 [..] [..] [[1;31mERROR[0m] Exception caught
+...
 Exception: [RequestGroup.cc:[..] errorCode=13 File downloads/1mib.bin exists, but a control file(*.aria2) does not exist. Download was canceled in order to prevent your file from being truncated to 0. If you are sure to download the file all over again, then delete it or add --allow-overwrite=true option and restart aria2.
-
+...
 [..] [..] [[1;32mNOTICE[0m] Download GID#[..] not complete: downloads/1mib.bin
-
+...
 Download Results:
 gid   |stat|avg speed  |path/URI
 ======+====+===========+=======================================================
