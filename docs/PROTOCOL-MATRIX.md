@@ -49,9 +49,9 @@ DHT / 加密握手的行为契约在阶段 4 开工前单列 ADR（MAP §5）。
 
 | 子能力 | 原版证据 | Rust 落点 | fit | 阶段 | 状态 |
 |---|---|---|---|---|---|
-| Metalink 3 / 4 (RFC 5854) SAX 解析 | `src/MetalinkParserStateMachine.cc` 等 26 文件 | 单元 `metalink`（N7，quick-xml 之上） | none | 5 | claimed（TELE-101：5/5 EQ 契约测试 + clippy 通过；待 wire） |
-| 多源映射 → RequestGroup | `src/Metalink2RequestGroup.cc` | `metalink` + `engine` | — | 5 | open |
-| 校验值（sha1/sha256/md5） | MessageDigest 门面 | sha1 / sha2 / md-5（RustCrypto） | ok | 5 | open |
+| Metalink 3 / 4 (RFC 5854) SAX 解析 | `src/MetalinkParserStateMachine.cc` 等 26 文件 | 单元 `metalink`（N7，quick-xml 之上） | none | 5 | done（TELE-101：9/9 契约测试 + app replay 36/36，含目录穿越拒绝、CUID N13 三形状与错位元素跳过状态） |
+| 多源映射 → RequestGroup | `src/Metalink2RequestGroup.cc` | `metalink` + `engine` | — | 5 | done（TELE-101：同主机不换源、跨机 Range 续传、CL×size 重试、401/404/4xx、混排失败与错位元素无资源项全绿） |
+| 校验值（sha1/sha256/md5） | MessageDigest 门面 | sha1 / sha2 / md-5（RustCrypto） | ok | 5 | done（TELE-101：3 种摘要契约测试 + 成功/失败 replay 用例） |
 
 底层 XML 复用 quick-xml（取代 expat/libxml2 双后端，DEPENDENCIES §3）。
 

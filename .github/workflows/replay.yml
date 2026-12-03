@@ -52,12 +52,12 @@ jobs:
 
       - name: G0 - network and credential boundary
         run: |
-          if grep -rnE '(https?|ftp)://' rust/app-cases rpc-cases/rust/app-cases bt-cases cases \
-             | grep -vE '127\.0\.0\.1|localhost'; then
+          if grep -rnE '(https?|ftp)://' rust/app-cases rpc-cases/rust/app-cases bt-cases metalink-cases/rust/app-cases cases \
+             | grep -vE '127\.0\.0\.1|localhost|xmlns='; then
             echo 'FAIL: non-loopback URI'; exit 1
           fi
           if grep -rnE 'creds\.json|BEGIN [A-Z ]*PRIVATE KEY' \
-             rust/app-cases rpc-cases/rust/app-cases bt-cases cases; then
+             rust/app-cases rpc-cases/rust/app-cases bt-cases metalink-cases/rust/app-cases cases; then
             echo 'FAIL: credential leak'; exit 1
           fi
 
@@ -90,6 +90,14 @@ jobs:
             --build "../test-env/replay-home.sh ../rust/app/target/debug/aria2c" \
             --json > "$RUNNER_TEMP/rpc-replay.json"
           cat "$RUNNER_TEMP/rpc-replay.json"
+
+      - name: G1 - Metalink original replay 100%
+        run: rust-anything app replay metalink-cases --timeout 120
+
+      - name: G2 - Metalink front-door replay 100%
+        run: |
+          rust-anything app replay metalink-cases \
+            --build "../test-env/replay-metalink.sh" --timeout 120
 
       - name: G5 - check-error-paths contract tests
         run: python3 -m unittest discover -s test-env -p 'test_check_error_paths.py' -v
@@ -126,15 +134,28 @@ jobs:
             if (rate >= 37.1) exit 1
           }'
 
+
+      - name: G4 - Metalink fallback stays below 5% (recorded 1/36 baseline)
+        run: |
+          fb=$(sed -n 's/^Fallback rate: [0-9.]*% (\([0-9]*\)\/[0-9]*.*/\1/p' metalink-cases/rust/app-cases/replay-report.md)
+          total=$(sed -n 's/^Fallback rate: [0-9.]*% ([0-9]*\/\([0-9]*\).*/\1/p' metalink-cases/rust/app-cases/replay-report.md)
+          case "$fb$total" in ''|*[!0-9]*) echo 'FAIL: missing Metalink fallback counts'; exit 1 ;; esac
+          echo "Metalink fallback=$fb/$total"
+          awk -v fb="$fb" -v total="$total" 'BEGIN {
+            rate = 100 * fb / total
+            printf "metalink fallback=%.1f%% (%d/%d)\n", rate, fb, total
+            if (rate >= 5.0) exit 1
+          }'
+
       - name: GID mapping comparator (EQUIVALENCE N1)
         run: python3 test-env/check-gid-consistency.py rust/app/target/debug/aria2c
 
       - name: G3 - replay report zero drift
-        run: git diff --exit-code -- rust/app-cases rpc-cases/rust/app-cases bt-cases
+        run: git diff --exit-code -- rust/app-cases rpc-cases/rust/app-cases bt-cases metalink-cases/rust/app-cases
 
       - name: Dump replay diff on failure
         if: failure()
-        run: cat rust/app-cases/replay-report.md rpc-cases/rust/app-cases/replay-report.md bt-cases/rust/app-cases/replay-report.md || true
+        run: cat rust/app-cases/replay-report.md rpc-cases/rust/app-cases/replay-report.md bt-cases/rust/app-cases/replay-report.md metalink-cases/rust/app-cases/replay-report.md || true
 
       - name: Stop loopback servers
         if: always()

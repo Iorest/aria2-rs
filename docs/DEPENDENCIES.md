@@ -78,6 +78,9 @@ $ find . -path ./.git -prune -o \( -name "*.cc" -o -name "*.h" -o -name "*.c" \)
 | 文件系统底层（falloc 等） | rustix（或 libc 0.3，勿用 libc 1.0-alpha） | 1.1.6 / 2026-10-27 | ok | fallocate/truncate 对照原版 FileAllocation*Iterator |
 | mmap（--enable-mmap） | memmap2 | 0.9.12 / 2026-10-21 | ok | — |
 
+
+落地修订（TELE-101）：`rust/app/Cargo.lock` 实际锁定 `sha1 0.10.7` / `sha2 0.10.9` / `md-5 0.10.6`，与既有 `sha1 0.10` 的 `digest 0.10` trait 统一；上表版本仍是 2026-11-27 crates.io 快照，不是当前锁文件。
+
 ## 4. fit=none / unknown 显式登记（验收项：不许静默手写）
 
 以下能力无可用 crate（或等价性未核实），**必须**以具名单元手写并在 `rust/DECISIONS.md` 记 ADR；本文档即登记入口：

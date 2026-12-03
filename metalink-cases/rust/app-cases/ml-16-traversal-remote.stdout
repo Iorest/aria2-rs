@@ -1,0 +1,16 @@
+
+[..] [..] [[1;32mNOTICE[0m] Downloading 1 item(s)
+...
+[..] [..] [[1;32mNOTICE[0m] Download complete: [MEMORY]traversal-remote.meta4
+...
+[..] [..] [[1;31mERROR[0m] Exception caught
+...
+Exception: [metalink_helper.cc:[..] errorCode=20 Specification violation: Bad file@name, 
+...
+Download Results:
+gid   |stat|avg speed  |path/URI
+======+====+===========+=======================================================
+[..]|OK  |[..]|[MEMORY]traversal-remote.meta4
+
+Status Legend:
+(OK):download completed.

@@ -33,3 +33,15 @@
 ## 进行中 / 已坏
 
 （暂无。recording 期遇到的 Caddy bottle 下载停滞、pyftpdlib CLI 线程化 bug、时间戳/速率通配问题均已在本阶段修复并写入 `docs/TEST-ENV.md` v0.2 / `docs/RECORD-CASES.md` v0.4。）
+
+## 已知差异 / 未验证（TELE-101 补记）
+
+- front door 的默认 `--dir=downloads`（`engine.rs`）与原版默认 `.` 不同；录制公共参数总是显式传 `--dir=downloads`，故回放不覆盖该差异，不作契约变更。
+- Metalink 的 `--max-download-limit` / `--max-overall-download-limit` 仍回落原版（E20/E21 时序面）；metaurl 只以 `-S` 覆盖解析，本地无 peer 时真实 BT 下载会挂起。
+- 本机 BT 前门回放显示 100% fallback，与仓库提交报告 15.4% 不一致；A/B 移除 Metalink 早返回后仍为 100%，属本地环境既有现象，非阶段 5 引入。
+- `fetch_bytes` 对每个 resource 整块读入内存、无上限；当前夹具最大 1 MiB，大文件吞吐未在等价性 gate 内验证。
+- `prepare_entry` 先把所有 entry 的字节取回内存再统一落盘，峰值内存为全部条目之和；当前夹具 ≤1 MiB，多条目大文件场景未验证。
+- Metalink resource 返回 1xx/3xx/5xx 时前门回落原版（3xx 由原版跟随 `Location`，避免把空 body 当内容）；`test-env/httpserver.py` 提供 `/redirect/<file>` 端点便于后续补录 302 用例。本地录制机的 18080 被另一工作区的服务器占用，本轮未把 302 用例写进 `metalink-cases/`；CI G4 阈值 5.0%（当前 1/29=3.4%）可捕获新增回落，`rust/app` 单测 `redirect_status_is_not_promoted_to_content` 钉住状态码分类。
+- 非 404 的 4xx 按 aria2 规律映射到 errorCode=22 + `The response status is not successful. status=N`（`HttpSkipResponseCommand.cc:240`），`http_status_maps_to_aria2_error_code` 单测钉住；0 字节 EOF 控制文件不写 in-flight 条目（39 字节）。本轮又因本机 18080 被另一工作区服务器占用，403/0 字节两条未写入 `metalink-cases/`；`test-env/httpserver.py` 已提供 `/status/<code>` 端点供后续补录，G4 5.0% 与单测覆盖当前修复。
+- 0 字节 EOF 控制文件的 `pieceLength` 按 `Metalink2RequestGroup.cc:256` 的 `PREF_PIECE_LENGTH` 默认 1 MiB，与 entry 声明的 `<size>` 无关；本机原版对 size=256..2097152 的探针均为 1 MiB，`eof_control_file_uses_default_piece_length_and_no_inflight_at_zero` 单测钉住 39 字节、1 MiB pieceLength、0 in-flight。
+- 401 按 aria2 专属码 24 + `HttpSkipResponseCommand.cc:215 Authorization failed.` 输出，`ml-30-status-401` 已录制（本机 18080 被另一工作区服务器占用，但其 `/status` 端点兼容，故该例可直接录制）。Content-Length 与 Metalink `<size>` 不符时按原版做 `Range: 0-(size-1)` 同 URI 重试，200 或短 206 均以 errorCode=8 收尾；六格矩阵（size/CL/实发）已 A/B 逐字对拍，但 `/zero/<n>` 端点在占用 18080 的旧实例上不存在，相关用例待端口释放后补录。

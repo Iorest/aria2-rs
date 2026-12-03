@@ -1,0 +1,4 @@
+bin.name = "aria2c"
+args = ["--allow-overwrite=true", "test-env/fixtures/metalink/misplaced-v3-direct-url.meta4"]
+status.code = 1
+fs.sandbox = true

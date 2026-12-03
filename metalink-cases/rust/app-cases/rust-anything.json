@@ -2,11 +2,9 @@
   "schema": "rust-anything/app-cases@1",
   "name": "aria2c",
   "run": [
-    "test-env/replay-home.sh",
     "env/aria2-1.37.0/bin/aria2c",
     "--no-conf",
     "--dir=downloads",
-    "--allow-overwrite=true",
     "--auto-file-renaming=false",
     "--all-proxy=http://127.0.0.1:9",
     "--no-proxy=127.0.0.1,localhost",
@@ -23,7 +21,7 @@
     "argv0": "(?m)^[^\\n]*aria2c: unrecognized option [`\\x27]",
     "date": "\\b\\d{2}/\\d{2}\\b",
     "speed": "\\s+(?:n/a|[0-9]+(?:\\.[0-9]+)?[KMGTP]?i?B/s)",
-    "src-line": "\\[[A-Za-z0-9_.-]+\\.cc:\\d+\\]"
+    "src-line": "\\d+\\]"
   },
   "timeout_secs": 120,
   "fresh": [
@@ -45,6 +43,28 @@
     "ml-11-show-files",
     "ml-12-show-files-metaurl",
     "ml-13-throttle",
-    "ml-14-two-metalinks-j2"
+    "ml-14-two-metalinks-j2",
+    "ml-15-traversal-local",
+    "ml-16-traversal-remote",
+    "ml-17-multi-bad-first",
+    "ml-18-auto-rename",
+    "ml-19-file-exists",
+    "ml-20-success-first",
+    "ml-21-multi-file-exists",
+    "ml-22-truncated-eof",
+    "ml-23-multi-eof-fallback",
+    "ml-24-mixed-failures",
+    "ml-25-same-host-no-fallback",
+    "ml-26-all-sources-truncated",
+    "ml-27-all-404",
+    "ml-28-no-size-truncated",
+    "ml-29-404-then-switch",
+    "ml-30-status-401",
+    "ml-31-cuid-range-retry",
+    "ml-32-cuid-second-resource-404",
+    "ml-33-cuid-two-entries-404",
+    "ml-34-misplaced-v4-resources-url",
+    "ml-35-misplaced-v3-direct-url",
+    "ml-36-misplaced-v4-verification-hash"
   ]
 }

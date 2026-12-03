@@ -9,13 +9,18 @@ Run after `app record` and before `scrub-cases.sh`.
 """
 
 import re
+import sys
 from pathlib import Path
 
-CASES = Path(__file__).resolve().parent.parent / "rust" / "app-cases"
+CASES = (
+    Path(sys.argv[1])
+    if len(sys.argv) > 1
+    else Path(__file__).resolve().parent.parent / "rust" / "app-cases"
+)
 DOWNLOADING = re.compile(r"Downloading \d+ item\(s\)")
 RESULTS = re.compile(r"^Download Results:")
 PROGRESS = re.compile(
-    r"^\[#[0-9a-f]{6} |^\*\*\* Download Progress Summary"
+    r"^\[#|^\*\*\* Download Progress Summary"
     r"|^={10,}$|^-{10,}$|^FILE: |^\[FileAlloc:#|^.*Allocating disk space"
 )
 

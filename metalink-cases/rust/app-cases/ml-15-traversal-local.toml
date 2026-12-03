@@ -1,0 +1,4 @@
+bin.name = "aria2c"
+args = ["--allow-overwrite=true", "test-env/fixtures/metalink/traversal-local.meta4"]
+status.code = 20
+fs.sandbox = true

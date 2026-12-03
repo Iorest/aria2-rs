@@ -1,4 +1,4 @@
 bin.name = "aria2c"
-args = ["--max-download-limit=100K", "test-env/fixtures/metalink/single-v4.meta4"]
+args = ["--allow-overwrite=true", "--max-download-limit=100K", "test-env/fixtures/metalink/single-v4.meta4"]
 status.code = 0
 fs.sandbox = true

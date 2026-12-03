@@ -59,6 +59,18 @@
     "sha256": "9ffda00aae34acdb232cb16d4ecc0f9262e66fde06f6f189072edf2a68ed5fed",
     "size": 22020096
   },
+  "http/404-then-switch.meta4": {
+    "sha256": "046313f7b78182198b5010bd91ea0e6ba671e207ca67c7c7b8c2334fc9aff662",
+    "size": 281
+  },
+  "http/all-404.meta4": {
+    "sha256": "09cfd210c8cc6d21430bee45ca0f9bd30f680b6c61645e60fb93f19578b28c0a",
+    "size": 204
+  },
+  "http/all-truncated.meta4": {
+    "sha256": "23289acec3e5e35f6ef5dd7a9ca2b25a147ca737422a66d4a11c45e98240f283",
+    "size": 309
+  },
   "http/bad-checksum.meta4": {
     "sha256": "407c8f92fad306f2098323cf52fe34de9b3edf602cf86bbdc98ee4d150d55a6d",
     "size": 303
@@ -66,6 +78,18 @@
   "http/bad.torrent": {
     "sha256": "fc4f79428d0f2115f58dda97e2c2db09d3b068fdc7c1904b247d13d01691b1ad",
     "size": 20
+  },
+  "http/cuid-range-retry.meta4": {
+    "sha256": "e09861afbf9cdcaa8f8206fce4e114334042023b9dd812d20514431f11fab06e",
+    "size": 210
+  },
+  "http/cuid-second-resource-404.meta4": {
+    "sha256": "b5afba4d788cfc0736009124c0dd6afa864049d419bb13872933c0019cdddea5",
+    "size": 285
+  },
+  "http/cuid-two-entries-404.meta4": {
+    "sha256": "1361de5bf5e4bb366a913363b4e777099ce5c38fc772746ce51154fb14c791f0",
+    "size": 307
   },
   "http/empty.bin": {
     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -78,6 +102,26 @@
   "http/metaurl.meta4": {
     "sha256": "3717d446481e40b1699e300b6d5abef01a17b9b233df437183c14f4152dbae38",
     "size": 240
+  },
+  "http/misplaced-v3-direct-url.meta4": {
+    "sha256": "548d7fb6ea629272ea8ad46dc8300fee4e8d212e4a757a240c0402c14628c79a",
+    "size": 254
+  },
+  "http/misplaced-v4-resources-url.meta4": {
+    "sha256": "fb04991032d00ea3a3ff3a9d4e4c139a182fc23b01d6b56ebd958149974e3b9b",
+    "size": 227
+  },
+  "http/misplaced-v4-verification-hash.meta4": {
+    "sha256": "26ce6d93532265123ee00649c84f2e635725e01254b7fa11ae303c9df4994cc3",
+    "size": 304
+  },
+  "http/mixed-eof-checksum.meta4": {
+    "sha256": "d8af53c071cbfe5ebeae48a5514b4185ff11bba4643f6dee99f65c1f4e99a626",
+    "size": 428
+  },
+  "http/multi-eof-fallback.meta4": {
+    "sha256": "0442fd7180aabebe2fb21d6bee681500b839ecac471b48ede19eec4db824c893",
+    "size": 296
   },
   "http/multi-source.meta4": {
     "sha256": "990744fea3efa41e989240a02feac4fa578ae16e98fbf2a9b63fc59e16f2eb53",
@@ -95,9 +139,17 @@
     "sha256": "a1f259d4365ed4320c377ce26f5c8c56dcdc9a89e7b641bfd8eabfbbeac86654",
     "size": 16384
   },
+  "http/no-size-truncated.meta4": {
+    "sha256": "e2a75fefbc639874e0eef1dbfe0cfc609663e6918d132bff7a7d8a2ae0a85f68",
+    "size": 272
+  },
   "http/relative.meta4": {
     "sha256": "d0079117992d1ab978f196d4b7b40b9bf29d4e43cafa100df370d2c680d2718b",
     "size": 281
+  },
+  "http/same-host-no-fallback.meta4": {
+    "sha256": "81a5f39db7b150dc86d931176cb644ba8d90669bedadd93dab74713314e31f52",
+    "size": 296
   },
   "http/single-v3.metalink": {
     "sha256": "21ba42897adf198176aec569c02b6badd68eed9966a3b5e70f4f9342e2632e3c",
@@ -111,9 +163,37 @@
     "sha256": "7daca2095d0438260fa849183dfc67faa459fdf4936e1bc91eec6b281b27e4c2",
     "size": 65536
   },
+  "http/status-401.meta4": {
+    "sha256": "4b007fbfb195e2e271dbc40fd284b7552a08daf03de0fb9c0a0bc6eef9ee584d",
+    "size": 205
+  },
+  "http/traversal-local.meta4": {
+    "sha256": "8d0b7ee719b83a7810178fa578efc0523dac371453c53b3c3d86425168285b3c",
+    "size": 283
+  },
+  "http/traversal-remote.meta4": {
+    "sha256": "a186904b7d0f844745d3c6c037751a1bec320b879b1f7cf2ed099c9dcff959f1",
+    "size": 284
+  },
+  "http/truncated-eof.meta4": {
+    "sha256": "c4b8c0ffb60b8bcc192809d53639d7629a34d9220f20d2ae090ebd390cd61ca3",
+    "size": 227
+  },
+  "http/two-bad-first.meta4": {
+    "sha256": "11afd8427a374155260b38853860de778a20aaaf92cd59e5f1318bb42ef730eb",
+    "size": 481
+  },
   "http/two-files.meta4": {
     "sha256": "03519c0057117ae91ec74c15cc50423a9e1c614dcc6758d3c034ecb57b031648",
     "size": 467
+  },
+  "http/two-good-first.meta4": {
+    "sha256": "1b6976e1e09d236731b88375bca7afff9fe6132f40497bc19ff9f4c69c64e189",
+    "size": 481
+  },
+  "http/two-second-exists.meta4": {
+    "sha256": "b905544b1039fa709566a20942acf7484d56a771789c1782b3a3aa63ef192531",
+    "size": 455
   },
   "http/web-http.torrent": {
     "sha256": "37a4c3f3c85d786cfc49454459a42cfe3a3f498c94ec914f2b9668d96deb34a6",
@@ -127,9 +207,33 @@
     "sha256": "92509931686f2c67dfd19a8567137e9b3083c5b21551ea5389ad838e8a0d8105",
     "size": 232
   },
+  "metalink/404-then-switch.meta4": {
+    "sha256": "046313f7b78182198b5010bd91ea0e6ba671e207ca67c7c7b8c2334fc9aff662",
+    "size": 281
+  },
+  "metalink/all-404.meta4": {
+    "sha256": "09cfd210c8cc6d21430bee45ca0f9bd30f680b6c61645e60fb93f19578b28c0a",
+    "size": 204
+  },
+  "metalink/all-truncated.meta4": {
+    "sha256": "23289acec3e5e35f6ef5dd7a9ca2b25a147ca737422a66d4a11c45e98240f283",
+    "size": 309
+  },
   "metalink/bad-checksum.meta4": {
     "sha256": "407c8f92fad306f2098323cf52fe34de9b3edf602cf86bbdc98ee4d150d55a6d",
     "size": 303
+  },
+  "metalink/cuid-range-retry.meta4": {
+    "sha256": "e09861afbf9cdcaa8f8206fce4e114334042023b9dd812d20514431f11fab06e",
+    "size": 210
+  },
+  "metalink/cuid-second-resource-404.meta4": {
+    "sha256": "b5afba4d788cfc0736009124c0dd6afa864049d419bb13872933c0019cdddea5",
+    "size": 285
+  },
+  "metalink/cuid-two-entries-404.meta4": {
+    "sha256": "1361de5bf5e4bb366a913363b4e777099ce5c38fc772746ce51154fb14c791f0",
+    "size": 307
   },
   "metalink/malformed.meta4": {
     "sha256": "2575103471b92d2096c22e17237870918041cb5b464774ef14996de855c5f296",
@@ -139,13 +243,41 @@
     "sha256": "3717d446481e40b1699e300b6d5abef01a17b9b233df437183c14f4152dbae38",
     "size": 240
   },
+  "metalink/misplaced-v3-direct-url.meta4": {
+    "sha256": "548d7fb6ea629272ea8ad46dc8300fee4e8d212e4a757a240c0402c14628c79a",
+    "size": 254
+  },
+  "metalink/misplaced-v4-resources-url.meta4": {
+    "sha256": "fb04991032d00ea3a3ff3a9d4e4c139a182fc23b01d6b56ebd958149974e3b9b",
+    "size": 227
+  },
+  "metalink/misplaced-v4-verification-hash.meta4": {
+    "sha256": "26ce6d93532265123ee00649c84f2e635725e01254b7fa11ae303c9df4994cc3",
+    "size": 304
+  },
+  "metalink/mixed-eof-checksum.meta4": {
+    "sha256": "d8af53c071cbfe5ebeae48a5514b4185ff11bba4643f6dee99f65c1f4e99a626",
+    "size": 428
+  },
+  "metalink/multi-eof-fallback.meta4": {
+    "sha256": "0442fd7180aabebe2fb21d6bee681500b839ecac471b48ede19eec4db824c893",
+    "size": 296
+  },
   "metalink/multi-source.meta4": {
     "sha256": "990744fea3efa41e989240a02feac4fa578ae16e98fbf2a9b63fc59e16f2eb53",
     "size": 324
   },
+  "metalink/no-size-truncated.meta4": {
+    "sha256": "e2a75fefbc639874e0eef1dbfe0cfc609663e6918d132bff7a7d8a2ae0a85f68",
+    "size": 272
+  },
   "metalink/relative.meta4": {
     "sha256": "d0079117992d1ab978f196d4b7b40b9bf29d4e43cafa100df370d2c680d2718b",
     "size": 281
+  },
+  "metalink/same-host-no-fallback.meta4": {
+    "sha256": "81a5f39db7b150dc86d931176cb644ba8d90669bedadd93dab74713314e31f52",
+    "size": 296
   },
   "metalink/single-v3.metalink": {
     "sha256": "21ba42897adf198176aec569c02b6badd68eed9966a3b5e70f4f9342e2632e3c",
@@ -155,8 +287,36 @@
     "sha256": "a44ef4d467628d7f1808bd12272c9f91a1f834193ba5924a153799f277b95f74",
     "size": 280
   },
+  "metalink/status-401.meta4": {
+    "sha256": "4b007fbfb195e2e271dbc40fd284b7552a08daf03de0fb9c0a0bc6eef9ee584d",
+    "size": 205
+  },
+  "metalink/traversal-local.meta4": {
+    "sha256": "8d0b7ee719b83a7810178fa578efc0523dac371453c53b3c3d86425168285b3c",
+    "size": 283
+  },
+  "metalink/traversal-remote.meta4": {
+    "sha256": "a186904b7d0f844745d3c6c037751a1bec320b879b1f7cf2ed099c9dcff959f1",
+    "size": 284
+  },
+  "metalink/truncated-eof.meta4": {
+    "sha256": "c4b8c0ffb60b8bcc192809d53639d7629a34d9220f20d2ae090ebd390cd61ca3",
+    "size": 227
+  },
+  "metalink/two-bad-first.meta4": {
+    "sha256": "11afd8427a374155260b38853860de778a20aaaf92cd59e5f1318bb42ef730eb",
+    "size": 481
+  },
   "metalink/two-files.meta4": {
     "sha256": "03519c0057117ae91ec74c15cc50423a9e1c614dcc6758d3c034ecb57b031648",
     "size": 467
+  },
+  "metalink/two-good-first.meta4": {
+    "sha256": "1b6976e1e09d236731b88375bca7afff9fe6132f40497bc19ff9f4c69c64e189",
+    "size": 481
+  },
+  "metalink/two-second-exists.meta4": {
+    "sha256": "b905544b1039fa709566a20942acf7484d56a771789c1782b3a3aa63ef192531",
+    "size": 455
   }
 }

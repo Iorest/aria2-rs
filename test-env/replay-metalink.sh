@@ -10,7 +10,7 @@ repo="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 export HOME="$repo/test-env/home"
 mkdir -p "$HOME"
 exec "$repo/rust/app/target/debug/aria2c" \
-  --no-conf --dir=downloads --allow-overwrite=true --auto-file-renaming=false \
+  --no-conf --dir=downloads --auto-file-renaming=false \
   --all-proxy=http://127.0.0.1:9 --no-proxy=127.0.0.1,localhost \
   --max-tries=1 --retry-wait=0 --ca-certificate="$repo/test-env/certs/ca.crt" \
   --summary-interval=0 --console-log-level=notice \

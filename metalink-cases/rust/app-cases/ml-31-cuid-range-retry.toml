@@ -1,0 +1,4 @@
+bin.name = "aria2c"
+args = ["--allow-overwrite=true", "test-env/fixtures/metalink/cuid-range-retry.meta4"]
+status.code = 8
+fs.sandbox = true

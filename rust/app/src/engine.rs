@@ -256,6 +256,7 @@ fn target_for(uri: &str, opts: &Options) -> Option<Target> {
 struct Response {
     status: u16,
     content_length: Option<u64>,
+    content_range: Option<String>,
     body: Vec<u8>,
 }
 /// HTTP/1.1 chunked transfer decoding (RFC 9112 §7.1). Returns `None` for a
@@ -449,6 +450,7 @@ fn send_request(
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
     let mut content_length = None;
+    let mut content_range = None;
     let mut chunked = false;
     loop {
         line.clear();
@@ -458,6 +460,9 @@ fn send_request(
         if let Some((name, value)) = line.split_once(':') {
             if name.eq_ignore_ascii_case("content-length") {
                 content_length = value.trim().parse().ok();
+            }
+            if name.eq_ignore_ascii_case("content-range") {
+                content_range = Some(value.trim().to_owned());
             }
             if name.eq_ignore_ascii_case("transfer-encoding")
                 && value.to_ascii_lowercase().contains("chunked")
@@ -478,6 +483,7 @@ fn send_request(
     Ok(Response {
         status,
         content_length,
+        content_range,
         body,
     })
 }
@@ -485,6 +491,56 @@ fn send_request(
 fn request(uri: &str, range: Option<(u64, u64)>, ca: Option<&str>) -> std::io::Result<Response> {
     let (mut stream, authority, path) = connect(uri, ca)?;
     send_request(&mut stream, &authority, &path, range, false)
+}
+
+
+/// One GET without Range, used by the Metalink unit for both the descriptor
+/// XML and each resource. `None` means "not our protocol or not reachable",
+/// so the front door can fall back to the original. `eof` flags a body that
+/// ended before the advertised Content-Length (aria2 errorCode=1).
+pub(crate) struct RawBytes {
+    pub status: u16,
+    pub content_length: Option<u64>,
+    pub body: Vec<u8>,
+    pub eof: bool,
+}
+
+pub(crate) fn fetch_bytes(uri: &str, ca: Option<&str>) -> Option<RawBytes> {
+    let response = request(uri, None, ca).ok()?;
+    let eof = response
+        .content_length
+        .is_some_and(|len| len > response.body.len() as u64);
+    Some(RawBytes {
+        status: response.status,
+        content_length: response.content_length,
+        body: response.body,
+        eof,
+    })
+}
+
+/// Ranged GET used when a Metalink resource is resumed from a previous
+/// source's partial bytes. The status distinguishes 206 from a server that
+/// ignored the Range header (aria2 errorCode=8).
+pub(crate) struct RangeBytes {
+    pub status: u16,
+    pub content_length: Option<u64>,
+    pub content_range: Option<String>,
+    pub body: Vec<u8>,
+}
+
+pub(crate) fn fetch_range(
+    uri: &str,
+    ca: Option<&str>,
+    start: u64,
+    end: u64,
+) -> Option<RangeBytes> {
+    let response = request(uri, Some((start, end)), ca).ok()?;
+    Some(RangeBytes {
+        status: response.status,
+        content_length: response.content_length,
+        content_range: response.content_range,
+        body: response.body,
+    })
 }
 
 fn total_length(uri: &str, ca: Option<&str>) -> std::io::Result<u64> {
@@ -554,14 +610,14 @@ pub(crate) fn gids() -> (String, String) {
     (format!("{full:016x}"), format!("{:06x}", full >> 40))
 }
 
-fn filler() -> &'static str {
+pub(crate) fn filler() -> &'static str {
     // Progress readouts are normalized away by test-env/normalize-progress.py;
     // this stands in for the one or more readout lines aria2 prints between
     // notices in a non-TTY run (EQUIVALENCE E3/N9).
     "[#ffffff      0B/0B(0%) CN:0 DL:n/a]\n"
 }
 
-fn legend(err: bool) -> &'static str {
+pub(crate) fn legend(err: bool) -> &'static str {
     if err {
         // aria2@1.37.0 src/RequestGroupMan.cc:753 and :759
         "(ERR):error occurred.\n\naria2 will resume download if the transfer is restarted.\nIf there are any errors, then see the log file. See '-l' option in help/man page for details.\n"
@@ -674,7 +730,7 @@ fn report_eof(uri: &str, path: &str, length: u64) {
 }
 
 /// .aria2 control file: aria2@1.37.0 src/DefaultBtProgressInfoFile.cc:111 save().
-fn write_control_file(path: &str, total: u64, piece_length: u64) -> std::io::Result<()> {
+pub(crate) fn write_control_file(path: &str, total: u64, piece_length: u64) -> std::io::Result<()> {
     let pieces = total.div_ceil(piece_length).max(1);
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&[0x00, 0x01]); // version

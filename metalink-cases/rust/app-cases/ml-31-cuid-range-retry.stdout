@@ -1,0 +1,21 @@
+
+[..] [..] [[1;32mNOTICE[0m] Downloading 1 item(s)
+...
+[..] [..] [[1;31mERROR[0m] CUID#[..] - Download aborted. URI=http://127.0.0.1:18080/1kib.bin
+...
+Exception: [AbstractCommand.cc:[..] errorCode=8 URI=http://127.0.0.1:18080/1kib.bin
+...
+  -> [HttpResponse.cc:[..] errorCode=8 Invalid range header. Request: 0-1048575/1048576, Response: 0-1023/1024
+...
+[..] [..] [[1;32mNOTICE[0m] Download GID#[..] not complete: downloads/range.bin
+...
+Download Results:
+gid   |stat|avg speed  |path/URI
+======+====+===========+=======================================================
+[..]|ERR |[..]|downloads/range.bin
+
+Status Legend:
+(ERR):error occurred.
+
+aria2 will resume download if the transfer is restarted.
+If there are any errors, then see the log file. See '-l' option in help/man page for details.

@@ -1,0 +1,4 @@
+bin.name = "aria2c"
+args = ["-j1", "--allow-overwrite=false", "--auto-file-renaming=false", "test-env/fixtures/metalink/two-second-exists.meta4"]
+status.code = 13
+fs.sandbox = true
