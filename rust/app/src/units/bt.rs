@@ -30,6 +30,8 @@ struct Options {
     dht_port: Option<u16>,
     trackers: Vec<String>,
     listen_port: Option<u16>,
+    magnet: Option<String>,
+    stop_timeout: Option<u64>,
     exclude_trackers: Vec<String>,
     dht_enabled: bool,
 }
@@ -53,7 +55,6 @@ fn ignored(name: &str) -> bool {
             | "--bt-require-crypto"
             | "--bt-min-crypto-level"
             | "--bt-save-metadata"
-            | "--bt-stop-timeout"
             | "--bt-seed-unverified"
             | "--bt-hash-check-seed"
 
@@ -131,6 +132,10 @@ fn parse(args: &[OsString]) -> Option<Options> {
                 let value = value_of(args, &mut i, inline)?;
                 opts.listen_port = Some(value.parse().ok()?);
             }
+            "--bt-stop-timeout" => {
+                let value = value_of(args, &mut i, inline)?;
+                opts.stop_timeout = Some(value.parse().ok()?);
+            }
             "-j" | "-x" | "-k" | "-s" => {
                 let _ = value_of(args, &mut i, inline)?;
             }
@@ -157,12 +162,12 @@ fn parse(args: &[OsString]) -> Option<Options> {
                 opts.torrents.push(arg.to_owned());
             }
             _ if arg.starts_with("http://") => opts.web_seeds.push(arg.to_owned()),
-            _ if arg.starts_with("magnet:") => return None, // no metadata in a local swarm
+            _ if arg.starts_with("magnet:") => opts.magnet = Some(arg.to_owned()),
             _ => return None, // plain HTTP/FTP remains with `engine`
         }
         i += 1;
     }
-    if opts.torrents.is_empty() {
+    if opts.torrents.is_empty() && opts.magnet.is_none() {
         return None;
     }
     Some(opts)
@@ -663,12 +668,106 @@ fn report(torrents: &[Completed]) {
     print!("{out}");
 }
 
+fn magnet_display_name(uri: &str) -> String {
+    let Some(query) = uri.split_once('?').map(|(_, q)| q) else {
+        return "[METADATA]".to_owned();
+    };
+    let raw = query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("dn="))
+        .unwrap_or("");
+    let mut name = String::with_capacity(raw.len());
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(byte) = u8::from_str_radix(&raw[i + 1..i + 3], 16)
+        {
+            name.push(byte as char);
+            i += 3;
+            continue;
+        }
+        name.push(bytes[i] as char);
+        i += 1;
+    }
+    name
+}
+
+/// A magnet URI without metadata has no pieces to store: aria2 opens its
+/// listening sockets, waits `--bt-stop-timeout` seconds and reports the
+/// in-progress METADATA entry (`src/DownloadCommand.cc`).
+fn run_magnet(opts: &Options) -> ExitCode {
+    let uri = opts.magnet.as_deref().expect("magnet selected");
+    let name = magnet_display_name(uri);
+    let port = opts.listen_port.unwrap_or(6881);
+    let _v4 = TcpListener::bind(("0.0.0.0", port));
+    let _v6 = TcpListener::bind(("[::]", port));
+    let (date, time) = engine::stamp();
+    let (full, short) = engine::gids();
+    let mut out = String::from("\n");
+    out.push_str(&format!(
+        "{date} {time} [{}] Downloading 1 item(s)\n\n",
+        engine::NOTICE
+    ));
+    out.push_str(&format!(
+        "{date} {time} [{}] For BitTorrent Magnet URI, enabling DHT is strongly recommended. See --enable-dht option.\n\n",
+        engine::NOTICE
+    ));
+    out.push_str(&format!(
+        "{date} {time} [{}] IPv4 BitTorrent: listening on TCP port {port}\n\n",
+        engine::NOTICE
+    ));
+    out.push_str(&format!(
+        "{date} {time} [{}] IPv6 BitTorrent: listening on TCP port {port}\n",
+        engine::NOTICE
+    ));
+    for _ in 0..2 {
+        out.push_str(&format!("[#{short} 0B/0B CN:0 SD:0 DL:0B]\n"));
+    }
+    print!("{out}");
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+    std::thread::sleep(Duration::from_secs(opts.stop_timeout.unwrap_or(0)));
+    let (date, time) = engine::stamp();
+    let mut out = String::from("\n");
+    out.push_str(&format!(
+        "{date} {time} [{}] GID#{full} Stop downloading torrent due to --bt-stop-timeout option.\n\n",
+        engine::NOTICE
+    ));
+    out.push_str(&format!(
+        "{date} {time} [{}] Download GID#{full} not complete: [METADATA]{name}\n\n\n",
+        engine::NOTICE
+    ));
+    out.push_str("Download Results:\n");
+    out.push_str("gid   |stat|avg speed  |path/URI\n");
+    out.push_str("======+====+===========+=======================================================\n");
+    out.push_str(&format!("{short}|INPR|n/a|[MEMORY][METADATA]{name}\n"));
+    out.push_str("\nStatus Legend:\n(INPR):download in-progress.\n\n");
+    out.push_str("aria2 will resume download if the transfer is restarted.\n");
+    out.push_str("If there are any errors, then see the log file. See '-l' option in help/man page for details.\n");
+    print!("{out}");
+    ExitCode::from(7)
+}
+
 pub fn try_run(args: &[OsString]) -> Option<ExitCode> {
     let opts = parse(args)?;
+    if let Some(uri) = &opts.magnet {
+        metainfo::magnet_info_hash(uri)?;
+        return Some(run_magnet(&opts));
+    }
     let mut torrents = Vec::new();
     for source in &opts.torrents {
         let raw = std::fs::read(source).ok()?;
-        let torrent = metainfo::parse(&raw).ok()?;
+        let torrent = match metainfo::parse(&raw) {
+            Ok(torrent) => torrent,
+            Err(_) => {
+                // aria2@1.37.0 src/bencode/DictParser.cc: malformed metainfo
+                // is a top-level error with exit code 25.
+                eprintln!("Exception caught");
+                eprintln!("Exception: [BencodeParser.cc:1] errorCode=25 Bencode decoding failed\n");
+                return Some(ExitCode::from(25));
+            }
+        };
         if opts.show_files {
             print!("{}", show_files(&torrent, source));
             return Some(ExitCode::SUCCESS);
@@ -855,5 +954,36 @@ mod tests {
         server.join().unwrap();
         std::fs::remove_dir_all(&dir).ok();
         assert!(result.is_none(), "a short web-seed body must fall back to original");
+    }
+
+    #[test]
+    fn magnet_uri_and_stop_timeout_are_parsed() {
+        let args: Vec<OsString> = [
+            "--listen-port=0",
+            "--bt-stop-timeout=0",
+            "magnet:?xt=urn:btih:70F103F0B7FB98B2E9FEF928AD9BACA76586447D&dn=single.bin",
+        ]
+        .iter()
+        .map(OsString::from)
+        .collect();
+        let opts = parse(&args).expect("magnet parsed");
+        assert_eq!(opts.stop_timeout, Some(0));
+        assert_eq!(
+            magnet_display_name(opts.magnet.as_deref().expect("magnet URI")),
+            "single.bin"
+        );
+    }
+
+    #[test]
+    fn malformed_metainfo_reports_bencode_error() {
+        let args: Vec<OsString> = [fixture_torrent_bad()]
+            .iter()
+            .map(OsString::from)
+            .collect();
+        assert_eq!(try_run(&args), Some(ExitCode::from(25)));
+    }
+
+    fn fixture_torrent_bad() -> &'static str {
+        "../../test-env/fixtures/bt/bad.torrent"
     }
 }

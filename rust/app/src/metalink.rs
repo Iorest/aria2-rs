@@ -15,6 +15,7 @@ use md5::Md5;
 use metalink_rs::{Entry, MetalinkVersion, bad_file_name, parse};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
+use std::time::Duration;
 
 use crate::engine::{ERROR, NOTICE, fetch_bytes, fetch_range, gids, join_dir, legend, stamp};
 
@@ -22,6 +23,7 @@ use crate::engine::{ERROR, NOTICE, fetch_bytes, fetch_range, gids, join_dir, leg
 struct Args {
     dir: String,
     ca: Option<String>,
+    rate: Option<u64>,
     select: Option<Vec<usize>>,
     show_files: bool,
     follow: bool,
@@ -84,11 +86,13 @@ fn parse_args(argv: &[OsString]) -> Option<Args> {
                     .split_once('=')
                     .map_or((arg, None), |(name, value)| (name, Some(value)));
                 match name {
-                    // Timing/retry and Metalink-selection options are left to
-                    // the original (E20/E21 and unsupported dialect filters).
-                    "--max-download-limit"
-                    | "--max-overall-download-limit"
-                    | "--follow-metalink=false"
+                    "--max-download-limit" | "--max-overall-download-limit" => {
+                        // aria2 applies both caps; the smaller one wins.
+                        let limit = parse_rate(value?).map(|r| args.rate.map_or(r, |old| old.min(r)))?;
+                        args.rate = Some(limit);
+                    }
+                    // Metalink-selection filters are left to the original.
+                    "--follow-metalink=false"
                     | "--metalink-base-uri"
                     | "--metalink-language"
                     | "--metalink-location"
@@ -152,6 +156,28 @@ fn parse_select(text: &str) -> Option<Vec<usize>> {
     Some(selected)
 }
 
+/// aria2@1.37.0 `src/util.cc` `abbrevSize` uses binary units for limits.
+fn parse_rate(text: &str) -> Option<u64> {
+    let (digits, factor) = match text.as_bytes().last()? {
+        b'K' | b'k' => (&text[..text.len() - 1], 1u64 << 10),
+        b'M' | b'm' => (&text[..text.len() - 1], 1u64 << 20),
+        b'G' | b'g' => (&text[..text.len() - 1], 1u64 << 30),
+        _ => (text, 1),
+    };
+    digits.parse::<u64>().ok()?.checked_mul(factor)
+}
+
+/// Enforce the recorded bandwidth cap on bytes already received. Aria2's
+/// progress readouts are normalized away, but the limit is a real option:
+/// the item must not outpace the cap the caller asked for.
+fn apply_rate(bytes: usize, args: &Args) {
+    if let Some(rate) = args.rate.filter(|rate| *rate > 0) {
+        let seconds = bytes as f64 / rate as f64;
+        if seconds > 0.0 {
+            std::thread::sleep(Duration::from_secs_f64(seconds));
+        }
+    }
+}
 fn is_target(path: &str, args: &Args) -> bool {
     let lower = path.to_ascii_lowercase();
     if !lower.ends_with(".metalink") && !lower.ends_with(".meta4") {
@@ -172,6 +198,7 @@ fn descriptor(path: &str, args: &Args) -> Option<(Vec<u8>, Option<String>)> {
         return None;
     }
     let body = fetched.body;
+    apply_rate(body.len(), args);
     let name = path.rsplit('/').next().unwrap_or(path).to_owned();
     Some((body, Some(name)))
 }
@@ -772,6 +799,7 @@ fn prepare_entry(entry: &Entry, args: &Args) -> Option<Prepared> {
                 continue;
             }
             bytes = result.body;
+            apply_rate(bytes.len(), args);
             complete = true;
             break;
         }
@@ -789,6 +817,7 @@ fn prepare_entry(entry: &Entry, args: &Args) -> Option<Prepared> {
                 return None;
             }
             bytes = result.body;
+            apply_rate(bytes.len(), args);
             complete = true;
             break;
         }
@@ -1031,12 +1060,17 @@ mod tests {
     }
 
     #[test]
-    fn declines_throttle_and_false_follow() {
-        assert!(parse_args(&argv(&[
+    fn accepts_throttle_and_declines_false_follow() {
+        let args = parse_args(&argv(&["--max-download-limit=100K", "x.meta4"])).unwrap();
+        assert_eq!(args.rate, Some(100 * 1024));
+        // The smaller of the two aria2 caps wins.
+        let args = parse_args(&argv(&[
             "--max-download-limit=100K",
-            "x.meta4"
+            "--max-overall-download-limit=1M",
+            "x.meta4",
         ]))
-        .is_none());
+        .unwrap();
+        assert_eq!(args.rate, Some(100 * 1024));
         assert!(parse_args(&argv(&["--follow-metalink=false", "x.meta4"])).is_none());
     }
 

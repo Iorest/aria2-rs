@@ -212,3 +212,29 @@ Everything required is in place. Language runtimes and wasm are optional: each m
 - 若后续原版升级支持 `ftps://` 并录制到正向 golden，再重评 D4 的 FTPS 边界；在此之前不做正向 FTPS 实现。
 - 上游 ADR-001 的重评条件触发时，一并复核本 ADR 的验收通道。
 
+
+---
+
+## ADR-004 阶段 7 lift：手工等价 lift 与零回落上报
+
+- **状态**：Accepted（2026-12-03，TELE-103 阶段交付；风险为高，触碰 `Cargo.toml`/`Cargo.lock` 与 CI 判档产物须 owner 合并）
+- **日期**：2026-12-03
+- **影响范围**：`rust/app/src/{main,errors,engine,metalink}.rs`、`rust/app/src/units/bt.rs`、`rust/cutover.sh`、`docs/PERF.md`、`rust/RELEASE-CHECKLIST.md`
+
+### 背景与一手证据
+
+1. `rust-anything app lift . --json` 实测拒绝（`test-env/run/lift.json`）：`no unit is wired yet: run rust-anything app wire first`，以及 `src/main.rs was changed and still calls the original`。本项目前门从阶段 1 起手工编写，`rust/app/rust-anything.json` 的 `units` 为空，且 `units/mod.rs` 由各阶段手写路由组成；工具在 stage 目录会把 `units/mod.rs` 重写为生成版并去掉自定义路由，不能保证 lift 后仍通过回放。
+2. 工具拒绝时 fallback=0 已由实测确认：CLI 0/185、RPC 0/51、BT 0/13、Metalink 0/36、FTP 0/6（`test-env/run/*-replay.json`）。
+3. whole-app skill 第 6 步的目的产物是「删除回落路径与 kill switch、纯 Rust 二进制通过回放」，不是工具本身；因此按该验收目标手工完成等价步骤。
+
+### 决策
+
+- **D1**：不伪造 `app wire` 元数据去骗过工具；直接删除 `rust/app/src/original.rs` 与 `main.rs` 中全部 `original::` 调用，保留 `engine::config_path` 的夹具路径解析。录制外 invocation 由 `errors::unsupported()` 以固定诊断 + exit 1 拒绝，不打印参数（防凭据入日志）。
+- **D2**：零回落上报保留为 `errors::report_zero_fallbacks()`：只创建 replay 约定的 fallback 日志文件，不执行任何命令。这样 `app replay` 报告写 `Fallback rate: 0.0% (0/N)`，CI 的 G4 解析器无需改动（`.github/` 属保护路径）。
+- **D3**：原版 aria2 二进制与 `env/` 夹具保留作只读参考；删除/退役、对外发布、改许可证均按父任务 TELE-88 列为不可回退，写者不执行（`rust/RELEASE-CHECKLIST.md`）。
+- **D4**：本 ADR 只覆盖录制范围内的 lift；`bt-peer`/`bt-dht`/`bt-mse`/`disk` 仍 open，新增行为必须先补录制用例与 ADR，不得直接扩展 `errors::try_run` 的授权面。
+
+### 验证与重评条件
+
+- release 二进制五通道 replay 291/291、fallback=0；`cargo test` 86 passed；PERF 数据见 `docs/PERF.md`。
+- 若未来前门改为 `app wire` 管理的标准结构，可重跑 `rust-anything app lift` 并用工具产物替换本 ADR 的手工步骤；替换前必须重放 291 例并复核零回落。

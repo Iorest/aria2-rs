@@ -7,11 +7,11 @@
 # （父任务 TELE-88 规矩：删除原版属不可回退）。
 #
 # 用法： bash rust/cutover.sh [aria2-rs 二进制路径]
-#   二进制路径默认 $ARIA2RS_BIN，其次 ./rust/app/target/release/aria2-rs
+#   二进制路径默认 $ARIA2RS_BIN，其次 ./rust/app/target/release/aria2c
 
 set -u
 
-BIN="${1:-${ARIA2RS_BIN:-./rust/app/target/release/aria2-rs}}"
+BIN="${1:-${ARIA2RS_BIN:-./rust/app/target/release/aria2c}}"
 BACKUP="$HOME/aria2c.reference.bak"   # 回退锚点：原版二进制的备份位置
 
 say()  { printf '\n== %s\n' "$*"; }

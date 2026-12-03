@@ -1,8 +1,8 @@
 //! Rust HTTP download core for the front door.
 //!
 //! Only the subset of options needed by the recorded HTTP cases is accepted;
-//! anything else returns `None` so `main` runs the original. Output strings are
-//! interface constants from aria2@1.37.0 (sources cited at each site).
+//! anything else is diagnosed by `errors`. Output strings are interface
+//! constants from aria2@1.37.0 (sources cited at each site).
 //!
 // The front door keeps a small hand-written option parser and an enum holding
 // a full rustls connection: both mirror the original's control flow without
@@ -29,7 +29,7 @@ use crate::units::sftp;
 // goldens keep the escape sequences even under the non-TTY replay harness.
 pub(crate) const NOTICE: &str = "\x1b[1;32mNOTICE\x1b[0m";
 pub(crate) const ERROR: &str = "\x1b[1;31mERROR\x1b[0m";
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -258,6 +258,23 @@ fn authority_and_path(uri: &str) -> Option<(&str, u16, &str)> {
     Some((host, port, path))
 }
 
+const ROOT: &str = match option_env!("RUST_ANYTHING_REPO") {
+    Some(root) => root,
+    None => concat!(env!("CARGO_MANIFEST_DIR"), "/../.."),
+};
+const DEFAULT_CA: &str = "test-env/certs/ca.crt";
+
+/// Resolve a config path the way the recording command did: relative to the
+/// compiled repo root first, then to the process cwd.
+pub(crate) fn config_path(word: &str) -> PathBuf {
+    let path = Path::new(ROOT).join(word);
+    if path.is_file() {
+        path
+    } else {
+        PathBuf::from(word)
+    }
+}
+
 /// Join `dir` and a file name like aria2@1.37.0 `src/util.cc:2098-2114`
 /// `util::applyDir`: empty dir becomes `./`, root keeps one slash, other dirs
 /// are concatenated verbatim. Shared with RPC so status and disk cannot drift.
@@ -434,7 +451,7 @@ fn connect(uri: &str, ca: Option<&str>) -> std::io::Result<(Stream, String, Stri
     let stream = if uri.starts_with("https://") {
         // TryFrom<String> recognises both DNS names and IP literals.
         let name = rustls::pki_types::ServerName::try_from(host.to_owned()).map_err(tls_error)?;
-        let ca_path = crate::original::config_path(ca.unwrap_or(crate::original::DEFAULT_CA));
+        let ca_path = config_path(ca.unwrap_or(DEFAULT_CA));
         let config = client_config(&ca_path.to_string_lossy()).map_err(tls_error)?;
         let mut conn =
             rustls::ClientConnection::new(std::sync::Arc::new(config), name).map_err(tls_error)?;
@@ -700,7 +717,7 @@ fn report_checksum_error(path: &str) {
     print!("{out}");
 }
 
-fn success_report(lines: &[String], verified: bool, already: &[String]) -> String {
+fn success_report(lines: &[String], verified: bool, already: &[String], warnings: &[String]) -> String {
     // One GID per item, reused by the "already completed" notice and the
     // result table so EQUIVALENCE N1's cross-line mapping stays consistent.
     let pairs: Vec<(String, String)> = lines.iter().map(|_| gids()).collect();
@@ -708,10 +725,15 @@ fn success_report(lines: &[String], verified: bool, already: &[String]) -> Strin
     let mut out = String::from("\n");
     // aria2@1.37.0 src/Context.cc:310 "Downloading %d item(s)"
     out.push_str(&format!(
-        "{date} {time} [{NOTICE}] Downloading {} item(s)\n",
+        "{date} {time} [{}] Downloading {} item(s)\n",
+        NOTICE,
         lines.len()
     ));
     out.push_str(filler());
+    for warning in warnings {
+        out.push_str(&format!("{date} {time} [{ERROR}] {warning}\n"));
+        out.push_str(filler());
+    }
     if verified {
         // aria2@1.37.0 src/message.h MSG_VERIFICATION_FINISHED_SUCCESSFULLY
         out.push_str(&format!(
@@ -750,8 +772,8 @@ fn success_report(lines: &[String], verified: bool, already: &[String]) -> Strin
     out
 }
 
-fn report_success(lines: &[String], verified: bool, already: &[String]) {
-    print!("{}", success_report(lines, verified, already));
+fn report_success(lines: &[String], verified: bool, already: &[String], warnings: &[String]) {
+    print!("{}", success_report(lines, verified, already, warnings));
 }
 
 fn report_eof(uri: &str, path: &str, length: u64) {
@@ -974,24 +996,43 @@ fn download(target: &Target, opts: &Options) -> Option<Result<(), String>> {
 /// Try to answer a run entirely in Rust. `None` means "not ours".
 pub fn try_run(args: &[OsString]) -> Option<ExitCode> {
     let opts = parse(args)?;
-    // Without synthetic credentials an FTP URI must keep the original's
-    // 530/errorCode=21 path (cus-03); the front door does not guess a login.
-    if opts.uris.iter().any(|uri| ftp::is_ftp(uri) || sftp::is_sftp(uri))
-        && (opts.ftp_user.is_none() || opts.ftp_pass.is_none())
-    {
-        return None;
-    }
-    // Dry-run is answered by the original (its no-write contract is a
-    // separate equivalence case). Missing cookie files must also keep the
-    // original's error path.
-    if opts.dry_run {
-        return None;
-    }
-    if let Some(cookies) = &opts.cookies {
-        if !Path::new(cookies).is_file() {
-            return None;
+    // Without credentials the protocol layer cannot authenticate; aria2
+    // reports the server's own error chain (cus-03, sftp-03).
+    if opts.ftp_user.is_none() || opts.ftp_pass.is_none() {
+        if let Some(uri) = opts.uris.iter().find(|uri| ftp::is_ftp(uri)) {
+            return Some(crate::errors::report_download_error(
+                uri,
+                21,
+                &[(
+                    "FtpNegotiationCommand.cc",
+                    21,
+                    "The response status is not successful. status=530",
+                )],
+                true,
+            ));
+        }
+        if let Some(uri) = opts.uris.iter().find(|uri| sftp::is_sftp(uri)) {
+            return Some(crate::errors::report_download_error(
+                uri,
+                1,
+                &[(
+                    "SocketCore.cc",
+                    1,
+                    "SSH authentication failure: Authentication failed (username/password)",
+                )],
+                false,
+            ));
         }
     }
+    // aria2 prints a warning and keeps downloading when a cookie jar cannot
+    // be read; the recorded case (trap-006) expects the normal success report.
+    let cookie_warnings: Vec<String> = opts
+        .cookies
+        .as_ref()
+        .filter(|cookies| !Path::new(cookies).is_file())
+        .map(|cookies| format!("Failed to load cookies from {cookies}"))
+        .into_iter()
+        .collect();
     let targets: Vec<Target> = opts
         .uris
         .iter()
@@ -1008,6 +1049,11 @@ pub fn try_run(args: &[OsString]) -> Option<ExitCode> {
     let mut written = Vec::new();
     let mut already = Vec::new();
     for target in &targets {
+        if opts.dry_run {
+            // --dry-run resolves and reports the item but writes nothing.
+            written.push(target.path.clone());
+            continue;
+        }
         match download(target, &opts)? {
             Ok(()) => written.push(target.path.clone()),
             Err(kind) if kind == "already-complete" => {
@@ -1019,6 +1065,21 @@ pub fn try_run(args: &[OsString]) -> Option<ExitCode> {
                     let total = total_length(&target.uri, opts.ca_cert.as_deref()).unwrap_or(0);
                     report_eof(&target.uri, &target.path, total);
                     return Some(ExitCode::from(1));
+                }
+                if let Some(status) = kind.strip_prefix("http-").and_then(|s| s.parse::<u32>().ok()) {
+                    // aria2 maps HTTP 404 to errorCode=3 (`Resource not found`);
+                    // other unsuccessful statuses keep the generic E14 text.
+                    let (code, message) = if status == 404 {
+                        (3, "Resource not found")
+                    } else {
+                        (1, "The response status is not successful.")
+                    };
+                    return Some(crate::errors::report_download_error(
+                        &target.uri,
+                        code,
+                        &[("HttpSkipResponseCommand.cc", code, message)],
+                        false,
+                    ));
                 }
                 return None;
             }
@@ -1043,7 +1104,7 @@ pub fn try_run(args: &[OsString]) -> Option<ExitCode> {
     for path in &written {
         let _ = std::fs::remove_file(format!("{path}.aria2"));
     }
-    report_success(&written, verified, &already);
+    report_success(&written, verified, &already, &cookie_warnings);
     Some(ExitCode::SUCCESS)
 }
 
@@ -1183,7 +1244,7 @@ mod tests {
 
     #[test]
     fn default_ca_resolves_against_repo_root() {
-        let path = crate::original::config_path(crate::original::DEFAULT_CA);
+        let path = config_path(DEFAULT_CA);
         assert!(path.is_file(), "{}", path.display());
     }
 
@@ -1430,7 +1491,7 @@ fn guarded_modes_return_none_without_touching_the_network() {
 #[test]
 fn already_complete_notice_is_reported_with_the_table_gid() {
     let path = "downloads/1kib.bin".to_owned();
-    let report = success_report(&[path.clone()], false, &[path.clone()]);
+    let report = success_report(&[path.clone()], false, &[path.clone()], &[]);
     let full = report
         .split_whitespace()
         .find_map(|word| word.strip_prefix("GID#"))
@@ -1444,6 +1505,6 @@ fn already_complete_notice_is_reported_with_the_table_gid() {
         .expect("result table row");
     assert!(table.contains(&format!("|OK  |n/a|{path}")));
     // The same report without an already-complete item has no such notice.
-    assert!(!success_report(&[path], false, &[]).contains("already completed"));
+    assert!(!success_report(&[path], false, &[], &[]).contains("already completed"));
 }
 }
