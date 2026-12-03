@@ -18,6 +18,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 CONFIG = REPO / "metalink-cases" / "rust" / "app-cases" / "rust-anything.json"
+EQUIVALENCE = REPO / "docs" / "EQUIVALENCE.md"
+RECORD_CASES = REPO / "docs" / "RECORD-CASES.md"
 CASE = "ml-14-two-metalinks-j2"
 
 GOLDEN = (
@@ -82,6 +84,21 @@ class ReplayOrderTest(unittest.TestCase):
         )
         self.assertIn("stdout", result.stdout + result.stderr)
 
+
+    def test_contract_documents_unordered_exception(self):
+        # EQUIVALENCE §7: a comparison-scope change is a contract change;
+        # the recorded config and the docs must not drift apart.
+        n9 = next(
+            line for line in EQUIVALENCE.read_text(encoding="utf-8").splitlines()
+            if line.startswith("| N9 |")
+        )
+        self.assertIn("unordered", n9)
+        self.assertIn(CASE, n9)
+        j2_line = next(
+            line for line in RECORD_CASES.read_text(encoding="utf-8").splitlines()
+            if "ml-14" in line and "-j2" in line
+        )
+        self.assertIn("unordered", j2_line)
 
 if __name__ == "__main__":
     unittest.main()
