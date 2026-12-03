@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<metalink xmlns='urn:ietf:params:xml:ns:metalink'>
+  <file name='1kib.bin'>
+    <size>1024</size>
+    <hash type='sha-1'>5b00669c480d5cffbdfa8bdba99561160f2d1b77</hash>
+    <url>http://127.0.0.1:18080/1kib.bin</url>
+    <url>http://localhost:18080/1kib.bin</url>
+  </file>
+</metalink>
