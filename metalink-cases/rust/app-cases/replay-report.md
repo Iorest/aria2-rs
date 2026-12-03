@@ -1,6 +1,6 @@
 # App replay
 
-Build: `test-env/replay-metalink.sh`
+Build: `../test-env/replay-metalink.sh`
 
 Passed: 36/36
 
