@@ -611,7 +611,7 @@ fn invalid() -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidInput, "unsupported URI")
 }
 
-fn open_output(path: &str, resume: bool) -> std::io::Result<File> {
+fn open_output(path: &str, offset: Option<u64>) -> std::io::Result<File> {
     if let Some(parent) = Path::new(path).parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -620,8 +620,10 @@ fn open_output(path: &str, resume: bool) -> std::io::Result<File> {
         .write(true)
         .create(true)
         .open(path)?;
-    if resume {
-        file.seek(SeekFrom::End(0))?;
+    if let Some(offset) = offset {
+        // aria2 preallocates the whole file: the length is not the completed
+        // length, so resume seeks to the control file's piece boundary.
+        file.seek(SeekFrom::Start(offset))?;
     } else {
         file.set_len(0)?;
     }
@@ -850,7 +852,7 @@ fn download_ftp(target: &Target, opts: &Options) -> Option<Result<(), String>> {
         }
     }
     let body = ftp::fetch(&target.uri, user, pass, range).ok()?;
-    let mut file = open_output(&target.path, range.is_some()).ok()?;
+    let mut file = open_output(&target.path, range.map(|(start, _)| start)).ok()?;
     file.write_all(&body).ok()?;
     Some(Ok(()))
 }
@@ -874,14 +876,16 @@ fn download(target: &Target, opts: &Options) -> Option<Result<(), String>> {
         let user = opts.ftp_user.as_deref()?;
         let pass = opts.ftp_pass.as_deref()?;
         let body = sftp::fetch(&target.uri, user, pass).ok()?;
-        let mut file = open_output(&target.path, false).ok()?;
+        let mut file = open_output(&target.path, None).ok()?;
         file.write_all(&body).ok()?;
         return Some(Ok(()));
     }
     let local = if opts.resume {
-        std::fs::metadata(&target.path)
-            .map(|m| m.len())
-            .unwrap_or(0)
+        control_progress(&target.path).unwrap_or_else(|| {
+            std::fs::metadata(&target.path)
+                .map(|m| m.len())
+                .unwrap_or(0)
+        })
     } else {
         0
     };
@@ -934,7 +938,7 @@ fn download(target: &Target, opts: &Options) -> Option<Result<(), String>> {
         if stopped(opts) {
             return Some(Err("cancelled".to_owned()));
         }
-        let mut file = match open_output(&target.path, opts.resume && !overwrite) {
+        let mut file = match open_output(&target.path, (!overwrite && local > 0).then_some(local)) {
             Ok(f) => f,
             Err(_) => return Some(Err("io".to_owned())),
         };
@@ -1143,6 +1147,25 @@ fn partial_bitfield(completed: u64, piece_length: u64, num_pieces: u64) -> Strin
         }
     }
     bits.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Completed byte count from aria2's .aria2 control file (E12). A truncated
+/// download is preallocated to full size, so only the bitfield says how many
+/// pieces are actually stored.
+fn completed_from_control(bytes: &[u8]) -> Option<u64> {
+    if bytes.len() < 34 || bytes[0..2] != [0x00, 0x01] {
+        return None;
+    }
+    let piece_length = u32::from_be_bytes(bytes[10..14].try_into().ok()?) as u64;
+    let total = u64::from_be_bytes(bytes[14..22].try_into().ok()?);
+    let bitfield_len = u32::from_be_bytes(bytes[30..34].try_into().ok()?) as usize;
+    let bitfield = bytes.get(34..34 + bitfield_len)?;
+    let pieces: u64 = bitfield.iter().map(|byte| u64::from(byte.count_ones())).sum();
+    Some(pieces.saturating_mul(piece_length).min(total))
+}
+
+fn control_progress(path: &str) -> Option<u64> {
+    completed_from_control(&std::fs::read(format!("{path}.aria2")).ok()?)
 }
 
 /// Total length and piece length from the control file aria2 leaves beside a
@@ -1524,4 +1547,17 @@ fn already_complete_notice_is_reported_with_the_table_gid() {
     // The same report without an already-complete item has no such notice.
     assert!(!success_report(&[path], false, &[], &[]).contains("already completed"));
 }
+
+    #[test]
+    fn control_bitfield_drives_resume_offset() {
+        // aria2 preallocates the full file and marks completed pieces in the
+        // .aria2 bitfield; file length alone cannot tell progress (QA B2).
+        let mut bytes = vec![0u8; 41];
+        bytes[0..2].copy_from_slice(&[0, 1]);
+        bytes[10..14].copy_from_slice(&(1u32 << 20).to_be_bytes());
+        bytes[14..22].copy_from_slice(&(21u64 << 20).to_be_bytes());
+        bytes[30..34].copy_from_slice(&3u32.to_be_bytes());
+        bytes[34..37].copy_from_slice(&[0xc0, 0, 0]);
+        assert_eq!(completed_from_control(&bytes), Some(2 << 20));
+    }
 }

@@ -59,3 +59,4 @@
 - 新增/删除：`rust/app/src/errors.rs`（顶层错误口径：未知 URI/选项、`-i` 缺文件、`-Z -P` 空展开、404/530/SFTP 认证失败/FTPS 不支持），`units/bt.rs` 收口 magnet 超时与 bencode 错误，`metalink.rs` 收口 `--max-download-limit`；删除 `rust/app/src/original.rs` 与 `main.rs` 的全部 `original::` 调用。ADR-004 记录为何手工 lift。
 - 边界：录制外 invocation 由 `errors::unsupported()` 固定诊断 + exit 1 拒绝；`bt-peer`/`bt-dht`/`bt-mse`/`disk` 仍 open。原版 aria2 与 `env/` 保留作回放参考，退役/发布/改许可证未执行（不可回退，须 owner）。
 - 下一会话：先读 `rust/MAP.md` §3.3 的阶段 7 行、`rust/DECISIONS.md` ADR-004、`docs/PERF.md` 与本文件；若要扩录制范围，先补用例与 ADR，再改 `errors::try_run`。
+- 验收打回修复（2026-12-03 下午）：B2 控制文件读侧损坏已修——`engine.rs` 用 `.aria2` bitfield 计算完成字节并据此 seek 续传，`cargo test` 92 passed，21 MiB 中断续传产物 sha 与夹具一致；B1（BT 12/13）是验收用了裸 release 二进制缺少 `--enable-dht=false` 的夹具问题，包装脚本/CI 下 13/13，原版同裸调用亦 0/1。下一会话回放 BT 时务必用 `test-env/replay-bt.sh`。
