@@ -57,12 +57,16 @@ fn parse_uri(uri: &str) -> io::Result<(String, u16, String, String)> {
 fn parse_pasv(reply: &str) -> io::Result<u16> {
     let start = reply.find('(').ok_or_else(invalid)?;
     let end = reply[start + 1..].find(')').ok_or_else(invalid)? + start + 1;
-    let fields: Vec<u16> = reply[start + 1..end]
+    let fields: Vec<u32> = reply[start + 1..end]
         .split(',')
-        .map(|f| f.trim().parse::<u16>().map_err(|_| invalid()))
+        .map(|f| f.trim().parse::<u32>().map_err(|_| invalid()))
         .collect::<io::Result<_>>()?;
+    // Each PASV field is a single octet; compute in u32 so a malformed reply
+    // cannot overflow u16 and panic in debug builds (review blocker 3).
     match fields.as_slice() {
-        [_, _, _, _, p1, p2] => Ok(p1 * 256 + p2),
+        [_, _, _, _, p1, p2] if *p1 <= 255 && *p2 <= 255 => {
+            u16::try_from(p1 * 256 + p2).map_err(|_| invalid())
+        }
         _ => Err(invalid()),
     }
 }
@@ -304,6 +308,12 @@ mod tests {
         assert!(parse_pasv("227 bad reply").is_err());
         assert_eq!(parse_epsv("229 Entering Extended Passive Mode (|||1031|)").unwrap(), 1031);
         assert!(parse_epsv("229 malformed").is_err());
+    }
+
+    #[test]
+    fn pasv_port_overflow_is_an_error_not_a_panic() {
+        assert_eq!(parse_pasv("227 Entering Passive Mode (127,0,0,1,255,255)").unwrap(), 65535);
+        assert!(parse_pasv("227 Entering Passive Mode (127,0,0,1,4,65535)").is_err());
     }
 
     #[test]

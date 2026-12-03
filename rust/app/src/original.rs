@@ -19,6 +19,28 @@ const RUN: &[&str] = &[
     "--retry-wait=0",
     "--ca-certificate=test-env/certs/ca.crt",
 ];
+
+/// The recorded `--no-proxy` is a replay-harness exemption. If the caller
+/// explicitly selected `--all-proxy` without naming an exemption, injecting
+/// it would silently bypass the proxy; drop it so the fallback observes the
+/// same routing the caller asked for (review blocker 3).
+fn fallback_args(args: &[OsString]) -> Vec<&'static str> {
+    let supplied = |name: &str| {
+        args.iter().any(|arg| {
+            arg.to_str().is_some_and(|s| {
+                s == name || s.strip_prefix(name).is_some_and(|rest| rest.starts_with('='))
+            })
+        })
+    };
+    if supplied("--all-proxy") && !supplied("--no-proxy") {
+        RUN.iter()
+            .copied()
+            .filter(|word| !word.starts_with("--no-proxy"))
+            .collect()
+    } else {
+        RUN.to_vec()
+    }
+}
 /// Same trust anchor the front door injects when it falls back (see `RUN`).
 pub const DEFAULT_CA: &str = "test-env/certs/ca.crt";
 /// Resolve a config path the way the fallback command does: relative to the
@@ -107,7 +129,8 @@ fn run_with(args: &[OsString], input: Option<&[u8]>) -> ExitCode {
             .collect();
         let _ = writeln!(file, "{}", line.join(" "));
     }
-    let Some((program, rest)) = RUN.split_first() else {
+    let injected = fallback_args(args);
+    let Some((program, rest)) = injected.split_first() else {
         return ExitCode::from(127);
     };
     let mut command = Command::new(resolve(program));
@@ -161,4 +184,26 @@ fn exit_code(status: ExitStatus) -> u8 {
         }
     }
     1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_proxy_without_exemption_drops_the_injected_no_proxy() {
+        let args = vec![OsString::from("--all-proxy=http://127.0.0.1:9")];
+        let injected = fallback_args(&args);
+        assert!(!injected.iter().any(|w| w.starts_with("--no-proxy")));
+        assert!(injected.iter().any(|w| w.starts_with("--all-proxy")));
+    }
+
+    #[test]
+    fn recorded_common_args_keep_the_loopback_exemption() {
+        let args = vec![
+            OsString::from("--all-proxy=http://127.0.0.1:9"),
+            OsString::from("--no-proxy=127.0.0.1,localhost"),
+        ];
+        assert!(fallback_args(&args).iter().any(|w| w.starts_with("--no-proxy")));
+    }
 }

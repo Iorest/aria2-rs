@@ -51,6 +51,8 @@ struct Options {
     ca_cert: Option<String>,
     ftp_user: Option<String>,
     ftp_pass: Option<String>,
+    all_proxy: Option<String>,
+    no_proxy: Vec<String>,
     parameterized: bool,
     multi: bool,
     uris: Vec<String>,
@@ -92,7 +94,7 @@ fn parse(args: &[OsString]) -> Option<Options> {
             "-c" | "--continue" => opts.resume = true,
             "-Z" => opts.multi = true,
             "-P" => opts.parameterized = true,
-            "-i" | "--input-file" | "--load-cookies" | "--checksum" | "--dir" | "--ftp-user" | "--ftp-passwd" => {
+            "-i" | "--input-file" | "--load-cookies" | "--checksum" | "--dir" | "--ftp-user" | "--ftp-passwd" | "--all-proxy" | "--no-proxy" => {
                 let val = args.get(i + 1)?.to_str()?;
                 apply_value(&mut opts, arg, val)?;
                 i += 1;
@@ -110,11 +112,10 @@ fn parse(args: &[OsString]) -> Option<Options> {
                     | "--auto-file-renaming"
                     | "--max-tries"
                     | "--retry-wait"
-                    | "--all-proxy"
-                    | "--no-proxy"
                     | "--input-file"
                     | "--load-cookies" => {}
-                    "--checksum" | "--dir" | "--ca-certificate" | "--ftp-user" | "--ftp-passwd" => {
+                    "--checksum" | "--dir" | "--ca-certificate" | "--ftp-user" | "--ftp-passwd"
+                    | "--all-proxy" | "--no-proxy" => {
                         apply_value(&mut opts, name, val?)?;
                     }
                     _ => return None,
@@ -195,10 +196,38 @@ fn apply_value(opts: &mut Options, name: &str, val: &str) -> Option<()> {
         "--ca-certificate" => opts.ca_cert = Some(val.to_owned()),
         "--ftp-user" => opts.ftp_user = Some(val.to_owned()),
         "--ftp-passwd" => opts.ftp_pass = Some(val.to_owned()),
+        "--all-proxy" => opts.all_proxy = Some(val.to_owned()),
+        "--no-proxy" => opts.no_proxy = val.split(',').map(str::to_owned).collect(),
         "--load-cookies" => opts.cookies = Some(val.to_owned()),
         _ => return None,
     }
     Some(())
+}
+
+/// `--all-proxy` applies unless the host is exempted by `--no-proxy`. The
+/// hand-written FTP/SFTP clients only speak direct loopback sockets; a run
+/// that needs a proxy must stay with the original, which implements the
+/// CONNECT tunnel (`FtpTunnelRequestCommand`/`FtpTunnelResponseCommand`).
+fn proxy_applies(uri: &str, opts: &Options) -> bool {
+    if opts.all_proxy.as_deref().is_none_or(str::is_empty) {
+        return false;
+    }
+    let rest = uri.split_once("://").map(|(_, r)| r).unwrap_or(uri);
+    let host = rest.split(['/', ':', '@']).next().unwrap_or("");
+    !opts.no_proxy.iter().any(|entry| {
+        let entry = entry.trim();
+        entry == "*"
+            || entry.eq_ignore_ascii_case(host)
+            || (entry.starts_with('.') && host.to_ascii_lowercase().ends_with(entry))
+    })
+}
+
+/// The Rust FTP/SFTP paths use a single connection. Multi-connection requests
+/// need the engine's segment scheduler, which those clients do not implement.
+fn segmented_request(opts: &Options) -> bool {
+    // `rpc_fetch` leaves `split` at 0 (no CLI `-s`): that is a single read,
+    // not a multi-connection request.
+    opts.max_conn > 1 || opts.split > 5
 }
 fn authority_and_path(uri: &str) -> Option<(&str, u16, &str)> {
     let (scheme, rest) = uri.split_once("://")?;
@@ -671,7 +700,10 @@ fn report_checksum_error(path: &str) {
     print!("{out}");
 }
 
-fn report_success(lines: &[String], verified: bool) {
+fn report_success(lines: &[String], verified: bool, already: &[String]) {
+    // One GID per item, reused by the "already completed" notice and the
+    // result table so EQUIVALENCE N1's cross-line mapping stays consistent.
+    let pairs: Vec<(String, String)> = lines.iter().map(|_| gids()).collect();
     let (date, time) = stamp();
     let mut out = String::from("\n");
     // aria2@1.37.0 src/Context.cc:310 "Downloading %d item(s)"
@@ -687,6 +719,17 @@ fn report_success(lines: &[String], verified: bool) {
             lines[0]
         ));
     }
+    for (i, line) in lines.iter().enumerate() {
+        if already.contains(line) {
+            // aria2@1.37.0 src/RequestGroupMan.cc "Download has already
+            // completed: %s" — a NOTICE anchor, not a progress readout (E4).
+            let (full, _) = &pairs[i];
+            out.push_str(&format!(
+                "{date} {time} [{NOTICE}] GID#{full} - Download has already completed: {line}\n"
+            ));
+            out.push_str(filler());
+        }
+    }
     for line in lines {
         // aria2@1.37.0 src/message.h:134 MSG_FILE_DOWNLOAD_COMPLETED
         out.push_str(&format!(
@@ -699,8 +742,7 @@ fn report_success(lines: &[String], verified: bool) {
     out.push_str(
         "======+====+===========+=======================================================\n",
     );
-    for line in lines {
-        let (_, short) = gids();
+    for (line, (_, short)) in lines.iter().zip(pairs.iter()) {
         out.push_str(&format!("{short}|OK  |n/a|{line}\n"));
     }
     out.push_str("\nStatus Legend:\n");
@@ -772,7 +814,7 @@ fn download_ftp(target: &Target, opts: &Options) -> Option<Result<(), String>> {
         if local > 0 {
             let total = ftp::size(&target.uri, user, pass).ok()?;
             if local >= total {
-                return Some(Ok(()));
+                return Some(Err("already-complete".to_owned()));
             }
             range = Some((local, total - 1));
         }
@@ -788,9 +830,17 @@ fn download(target: &Target, opts: &Options) -> Option<Result<(), String>> {
         return Some(Err("cancelled".to_owned()));
     }
     if ftp::is_ftp(&target.uri) {
+        if segmented_request(opts) || proxy_applies(&target.uri, opts) {
+            return None;
+        }
         return download_ftp(target, opts);
     }
     if sftp::is_sftp(&target.uri) {
+        // ADR-003 D3: seek/resume and segmented scheduling are not covered by
+        // a golden, so those runs belong to the original.
+        if opts.resume || segmented_request(opts) || proxy_applies(&target.uri, opts) {
+            return None;
+        }
         let user = opts.ftp_user.as_deref()?;
         let pass = opts.ftp_pass.as_deref()?;
         let body = sftp::fetch(&target.uri, user, pass).ok()?;
@@ -815,8 +865,9 @@ fn download(target: &Target, opts: &Options) -> Option<Result<(), String>> {
         Some(total_length(&target.uri, ca).ok()?)
     };
     if local > 0 && total.is_some_and(|t| local >= t) {
-        // Already complete: aria2 keeps the file untouched and reports success.
-        return Some(Ok(()));
+        // aria2@1.37.0 src/RequestGroupMan.cc keeps the file untouched and
+        // prints a GID notice before the completion line (E4).
+        return Some(Err("already-complete".to_owned()));
     }
     if segments == 1 || total.is_some_and(|t| t <= opts.min_split) {
         let range = match (local > 0, total) {
@@ -951,9 +1002,14 @@ pub fn try_run(args: &[OsString]) -> Option<ExitCode> {
     }
     let targets = unique;
     let mut written = Vec::new();
+    let mut already = Vec::new();
     for target in &targets {
         match download(target, &opts)? {
             Ok(()) => written.push(target.path.clone()),
+            Err(kind) if kind == "already-complete" => {
+                written.push(target.path.clone());
+                already.push(target.path.clone());
+            }
             Err(kind) => {
                 if kind == "eof" {
                     let total = total_length(&target.uri, opts.ca_cert.as_deref()).unwrap_or(0);
@@ -983,7 +1039,7 @@ pub fn try_run(args: &[OsString]) -> Option<ExitCode> {
     for path in &written {
         let _ = std::fs::remove_file(format!("{path}.aria2"));
     }
-    report_success(&written, verified);
+    report_success(&written, verified, &already);
     Some(ExitCode::SUCCESS)
 }
 
@@ -1069,6 +1125,8 @@ pub fn rpc_fetch(
     let target = target_for(uri, &opts)?;
     match download(&target, &opts)? {
         Ok(()) => {}
+        // RPC has no console readout; a complete local file is still success.
+        Err(kind) if kind == "already-complete" => {}
         Err(kind) => {
             if kind == "eof" {
                 let file_length = std::fs::metadata(&target.path)
@@ -1282,5 +1340,48 @@ mod tests {
         };
         let target = target_for("http://127.0.0.1/1kib.bin", &opts).expect("target");
         assert_eq!(target.path, "/t.bin");
+    }
+
+    #[test]
+    fn proxy_without_exemption_is_not_taken_over_by_rust() {
+        let argv = |extra: &[&str]| -> Vec<OsString> {
+            let mut v: Vec<OsString> = ["--ftp-user=u", "--ftp-passwd=p"]
+                .iter()
+                .map(OsString::from)
+                .collect();
+            v.extend(extra.iter().map(OsString::from));
+            v.push(OsString::from("ftp://127.0.0.1:1821/1kib.bin"));
+            v
+        };
+        let opts = parse(&argv(&["--all-proxy=http://127.0.0.1:9"])).unwrap();
+        assert!(proxy_applies("ftp://127.0.0.1:1821/1kib.bin", &opts));
+        let exempt = parse(&argv(&[
+            "--all-proxy=http://127.0.0.1:9",
+            "--no-proxy=127.0.0.1,localhost",
+        ]))
+        .unwrap();
+        assert!(!proxy_applies("ftp://127.0.0.1:1821/1kib.bin", &exempt));
+    }
+
+    #[test]
+    fn resume_and_multi_connection_sftp_are_not_taken_over() {
+        let base = vec![
+            OsString::from("--ftp-user=u"),
+            OsString::from("--ftp-passwd=p"),
+            OsString::from("sftp://127.0.0.1:1823/1kib.bin"),
+        ];
+        let plain = parse(&base).unwrap();
+        assert!(!plain.resume && !segmented_request(&plain));
+        let mut resume = base.clone();
+        resume.insert(0, OsString::from("-c"));
+        let opts = parse(&resume).unwrap();
+        assert!(opts.resume);
+        let mut multi = base.clone();
+        multi.insert(0, OsString::from("-x2"));
+        let opts = parse(&multi).unwrap();
+        assert!(segmented_request(&opts));
+        let mut split = base;
+        split.insert(0, OsString::from("-s10"));
+        assert!(segmented_request(&parse(&split).unwrap()));
     }
 }
