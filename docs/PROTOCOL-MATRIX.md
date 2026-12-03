@@ -59,7 +59,7 @@ DHT / 加密握手的行为契约在阶段 4 开工前单列 ADR（MAP §5）。
 
 | 子能力 | 原版证据 | Rust 落点 | fit | 阶段 | 状态 |
 |---|---|---|---|---|---|
-| FTP 协商（USER/PASV/EPSV/REST）+ 数据通道 | ARCHITECTURE §2.5（FTP 行） | 单元 `ftp`；suppaftp 仅作协议参考，不进运行时 | partial | 6 | done（TELE-102：手写单元 + CLI 正向 3/3 与 `ftp-cases/` 正向 2/2 由 Rust 应答；`--all-proxy` 生效、 `-x/-s/-k` 分段请求回落原版） |
+| FTP 协商（USER/PASV/EPSV/REST）+ 数据通道 | ARCHITECTURE §2.5（FTP 行） | 单元 `ftp`；suppaftp 仅作协议参考，不进运行时 | partial | 6 | done（TELE-102：手写单元 + CLI 正向 3/3 与 `ftp-cases/` 正向 2/2 由 Rust 应答；`--all-proxy` 生效、`-x>1` 或 `-s>5` 时回落原版；`-s2`/`-k1M` 单连接仍由 Rust 应答，产物等价） |
 | FTP 经 HTTP 代理 | `FtpTunnelRequestCommand`/`FtpTunnelResponseCommand` | 原版实现 CONNECT 隧道；前门不接管 | — | 6 | open（TELE-102 复审：`--all-proxy` 且无 `--no-proxy` 豁免时回到原版，避免代理绕过；隧道本身未移植） |
 | SFTP | `src/SSHSession.cc`（libssh2） | 单元 `sftp`：russh + russh-sftp（ssh2 弃用，DEPENDENCIES §5） | partial | 6 | done（TELE-102：ADR-003；`ftp-cases/` sftp 正向 2/2 由 Rust 应答；无凭据错误路径回落原版） |
 | 凭据处理 | netrc / `--ftp-*` 选项 | `net-base`；凭据不落日志为阶段 6 验收项（TELE-102） | — | 6 | done（TELE-102：合成常量、不传 `--netrc`、空 HOME；G0 scrub grep 覆盖的新录制根无凭据明文；FTPS 错误路径见 ADR-003） |
