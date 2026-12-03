@@ -14,6 +14,7 @@
 |---|---|---|
 | ADR-001 | C++ 无单元级 bridge/record，采用 app replay + 手写契约测试 | Accepted |
 | ADR-002 | DHT（BEP-5）/ MSE 加密握手行为契约与阶段 4 领取边界 | Accepted（2026-12-02，见 rust/DECISIONS.md） |
+| ADR-003 | SFTP 纯 Rust 实现（russh + russh-sftp）与 FTPS 边界 | Accepted（2026-12-03，见 rust/DECISIONS.md） |
 
 详见 `rust/DECISIONS.md`；新 ADR 追加到该文件并回填本索引。
 
@@ -43,8 +44,8 @@
 | `option` | 选项系统（OptionParser / OptionHandlerFactory） | 2 | done（claimed by TELE-98 2026-11-28：前门必要选项子集，未识别选项回落原版） |
 | `disk` | 磁盘写入与文件分配（falloc/trunc/prealloc） | 2 | open（阶段 2 只实现下载写入与控制文件） |
 | `net-base` | socket 选项 / DNS / TLS / 摘要（tokio + socket2 + rustls + RustCrypto） | 2 | done（claimed by TELE-98 2026-11-28：rustls 单后端 + --ca-certificate 真实校验；sha-1 校验；app replay 185/185） |
-| `ftp` | FTP 客户端（数据面手写，suppaftp 仅作协议参考） | 6 | open（暂名） |
-| `sftp` | SFTP（russh + russh-sftp） | 6 | open（暂名） |
+| `ftp` | FTP 客户端（数据面手写，suppaftp 仅作协议参考；fit=partial） | 6 | done（claimed by TELE-102 2026-12-03：`rust/app/src/units/ftp.rs` USER/PASV/REST/RETR 数据通道 + 契约测试；CLI 正向 man-04/13/14 由 Rust 应答；`ftp-cases/` 正向 2/2） |
+| `sftp` | SFTP（russh + russh-sftp；fit=partial） | 6 | done（claimed by TELE-102 2026-12-03：ADR-003；`rust/app/src/units/sftp.rs` 契约测试；`ftp-cases/` sftp 正向 2/2 由 Rust 应答，全根 fallback 33.3%=2/6） |
 
 ### 3.3 跨单元步骤（非单元，由阶段里程碑承载）
 
@@ -60,6 +61,8 @@
 **阶段 4 BT wire（2026-11-30，TELE-100）**：新增独立录制根 `bt-cases/`（13 条：本地 torrent、magnet、`-j2`、`-T` 混跑、select-file、index-out、seed 条件、tracker 替换、DHT、加密、非法 metainfo、`-S`），原版回放 13/13，Rust 前门回放 13/13、fallback=15.4%（2/13，magnet 元数据发现与非法 metainfo 错误路径仍交原版）。跨通道合并 fallback = (79+0+2)/(185+30+13) = **35.5%**，低于阶段 3 基线 37.1%；BT 正向用例 11/13 由 Rust 前门实际应答。DHT 监听 NOTICE 由绑定 loopback UDP 端口复现，未实现节点发现（`bt-dht` 仍 open，ADR-002）。
 
 **阶段 5 Metalink wire（2026-12-01 首录，2026-12-02 N13 与错位元素补录）**：新增独立录制根 `metalink-cases/`（36 例：手册 Metalink Download 全部 + `-V` 修复 + Throttle，自制 XML 覆盖 Metalink 3/4、多源、sha-1/sha-256/md5、metaurl、相对路径与非法 XML；多轮审查/验收补录目录穿越本地/远端、首个 entry 校验失败、自动改名、既不许覆盖也不许改名（单条与多 entry）、成功在前失败在后、服务器提前断开 EOF、跨主机截断后 Range 换源、混排失败取最后一个 errorCode、同主机不换源、全源截断 errorCode=8、全 404 errorCode=3、401 errorCode=24、缺 size、404 换源通知、CL 与 size 不符时的 Range 重试、CUID 三形状（单 URI CL≠size 重试、第二 resource 404、多 entry 404）与错位元素三形状（v4 resources 内 URL、v3 直挂 URL、v4 verification 内 hash；按原版 SAX 跳过状态忽略，无资源项按 errorCode=1 + 0 字节产物 + 39 字节控制文件处理））。原版回放 36/36，Rust 前门回放 36/36，**fallback rate = 2.8%（1/36）**；唯一回落用例 `ml-13-throttle`（`--max-download-limit` 属 EQUIVALENCE E20/E21 时序/性能面，本阶段不实现）。低于阶段 4 BT 根 15.4% 与阶段 3 合并 37.1% 基线；CI G4 已收紧到 5.0% 以捕获新增回落；CLI 185/185（42.7%）、RPC 51/51（0%）不回退。CUID 按 EQUIVALENCE N13 归一（桥接明镜 19:04Z 口径阻塞；owner 经统筹 09:05Z 定案）。
+
+**阶段 6 FTP/SFTP wire（2026-12-03，TELE-102）**：新增独立录制根 `ftp-cases/`（6 例：FTP 正向 2、SFTP 正向 2、无凭据 SFTP 与不支持的 FTPS 各 1 条错误路径），原版以 `--with-libssh2` 重建（SHA-256 `c0d1ca436041bad66b36804ee91ac432de106f9cddaf903f737afa9f1fc9259f`）。原版回放 6/6，Rust 前门回放 6/6，正向 4/4 由 Rust 应答，**fallback = 33.3%（2/6）**；CLI 根 FTP 正向 3 例（man-04/13/14）改由 Rust 应答，CLI fallback 从 42.7%（79/185）降至 41.1%（76/185），有意的 golden 漂移记在 `rust/app-cases/replay-report.md`（E2/E8）。两条回落均为错误路径（无凭据 SFTP 的 SSH 认证失败、aria2 1.37.0 不支持的 `ftps://`），见 ADR-003。
 
 ## 4. Claim 规则
 

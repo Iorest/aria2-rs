@@ -71,6 +71,7 @@ BT 用例逐条带唯一 `--listen-port=17001..17013`：CI 的 13 例并行回�
 
 - 多 entry 用例 `ml-04` / `ml-17` 显式带 `-j1`：原版并行完成顺序在 macOS 与 Linux 不同，串行化后 golden 才能跨机逐字断言；`-j2` 仍由 `ml-14` 覆盖（其完成顺序行由 `...` 吸收）。
 - Metalink 根的公共运行参数**不注入** `--allow-overwrite=true`（各用例按需要在 args 中显式给出）：这样 `ml-19` 只声明 `--auto-file-renaming=false`，golden 是原版的 errorCode=13；若前门把该情形交回带注入覆盖开关的回落命令，用例会变红（TELE-101 第三轮变异实测）。
+- **FTP/SFTP（阶段 6，已回填）**：`cases/ftp.jsonl` 6 条，录制根 `ftp-cases/`（独立根，不与 CLI 185/RPC 51/BT 13/Metalink 36 混根）。FTP 正向 2（单文件、`secret/` 子目录）、SFTP 正向 2（同两路径，端口 1823 的 paramiko 只读夹具）、错误路径 2（无凭据 SFTP 的 SSH 认证失败、aria2 1.37.0 不支持的 `ftps://`）。原版以 `--with-libssh2` 重建后录制 6/6；前门 6/6，正向 4/4 由 Rust 应答、2 条回落，fallback 33.3%。FTPS 只有错误路径 golden：原版 `InitiateConnectionCommandFactory.cc:88` 明确 `ftps is not supported yet.`，不实现正向下载（ADR-003）。
 - **代理示例**（Using a proxy 两组）：与 TEST-ENV §6 死代理防线直接冲突，**永不录制**；代理失败语义已由公共参数在每条用例中体现。
 
 首轮规模：14 + 9 + S3（工具定），预计 ≈ 30 条上下；每条由工具自动连跑两次归类噪声。

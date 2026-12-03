@@ -45,7 +45,8 @@ aria2-rs/
 ├── downloads/                 # gitignore：--fresh 快照模板（.gitkeep 占位）
 ├── rust/app-cases/            # app record 产出（trycmd 文件），入 git
 ├── bt-cases/                   # 阶段 4：13 条 BT app replay 录制根（入 git）
-└── metalink-cases/             # 阶段 5：36 条 Metalink app replay 录制根（入 git）
+├── metalink-cases/             # 阶段 5：36 条 Metalink app replay 录制根（入 git）
+└── ftp-cases/                   # 阶段 6：6 条 FTP/SFTP app replay 录制根（入 git）
 ```
 
 隔离规则：
@@ -63,10 +64,13 @@ aria2-rs/
 | HTTPS | 18443 | 127.0.0.1 | fixtures/http | 同上 + §4 证书；客户端走真实证书校验路径 |
 | FTP | 1821 | 127.0.0.1 | fixtures/ftp | 禁匿名，合成凭据（§7），被动模式，只读 |
 | HTTP 截断 | 18080/18443（`/trunc/*` 代理到 18081） | 127.0.0.1 | fixtures/http | `200` + 全长 `Content-Length`，发 N 字节后断开；cus-08 中断落 `.aria2`（RECORD-CASES §7-1） |
-| FTPS | 1822 | 127.0.0.1 | fixtures/ftp | 阶段 6 启用（显式 TLS，同一证书） |
+| FTPS | 1822 | 127.0.0.1 | fixtures/ftp | 阶段 6 夹具（显式 TLS）；aria2@1.37.0 无 `ftps://` handler，只录错误路径（ADR-003） |
+| SFTP | 1823 | 127.0.0.1 | fixtures/ftp | 阶段 6 新增：paramiko 只读 SFTP 服务器，固定种子 Ed25519 host key 落在 `run/`；原版须以 `--with-libssh2` 重建 |
 | BT HTTP tracker | 18082 | 127.0.0.1 | `test-env/bt_local.py` | `/announce`、`/scrape` 返回 bencode；只回答 loopback，peers 为空（无公网 peer）|
 | BT UDP tracker | 18083 | 127.0.0.1 | `test-env/bt_local.py` | BEP-15 connect/announce/scrape；pinned 原版本机对 `udp:` URI 报 `udp is not supported yet.`，按 E1/E5 原样录制 |
 | BT peer（备用） | 18085 | 127.0.0.1 | `test-env/bt_local.py` | 只读 peer-wire seeder；当前用例走 `url-list` web seed，未领取 `bt-peer` |
+
+`test-env/serve.sh check` 对 1822/1823 也断言只绑 127.0.0.1，并用 paramiko 对 1823 做一次只读 stat 探测；1822 仅检查监听地址，因为原版没有可比较的 FTPS 下载行为。
 
 - HTTP/HTTPS 用 **Caddy** `file_server`（底层 `http.ServeContent`，原生支持 206 / If-Range），定义在 `test-env/Caddyfile`：
 
@@ -166,7 +170,7 @@ DHT/PEX：阶段 1–3 不传任何 DHT/BT 参数；阶段 4 公共参数带 `--
 
 ```sh
 # (0) 一次性环境准备
-python3 -m pip install pyftpdlib cryptography
+python3 -m pip install pyftpdlib cryptography pyOpenSSL paramiko
 
 # (1) 构建原版 aria2（pinned release-1.37.0 → env/aria2-1.37.0/bin/aria2c）
 git clone --depth 1 --branch release-1.37.0 https://github.com/aria2/aria2.git env/aria2-src
@@ -175,8 +179,8 @@ cd env/aria2-src && autoreconf -i \
      CPPFLAGS="-I$(brew --prefix openssl@3)/include" \
      LDFLAGS="-L$(brew --prefix openssl@3)/lib -framework Security" \
      ./configure --prefix="$PWD/../aria2-1.37.0" \
-       --with-openssl --without-appletls --without-gnutls --without-libxml2 \
-       --without-libexpat --disable-nls \
+       --with-openssl --with-libssh2 --without-appletls --without-gnutls \
+       --without-libxml2 --without-libexpat --disable-nls \
   && make -j"$(sysctl -n hw.ncpu)" && make install && cd ../..
 shasum -a 256 env/aria2-1.37.0/bin/aria2c   # 结果记入 PR 描述
 
@@ -221,7 +225,6 @@ rust-anything app replay . --build rust/app/target/debug/aria2c  # 预期: 185/1
 - record 对每例连跑两次并自动归类噪声；两跑一致的固定值（时间戳、零速 `n/a`）不会自动通配，replay 跨分钟运行必然失配，故 §8 显式加 `timestamps`、`speed`、`src-line`、`argv0` 四条 normalizer（在比对两侧把值替换为 `[..]`，不改录制品原文）。`-j2` 并发下载行的顺序抖动由 `man-05` 用例的整行 `[..]` 吸收；macOS 独有的 `Allocating disk space` 提示由 `man-03` 的 `...` 吸收。原版必须在 macOS 上用 `--without-appletls --with-openssl` 构建，否则 AppleTLS 忽略 `--ca-certificate`，HTTPS 正向用例会被录成 TLS 失败。
 - 用例失败时先读 `rust/app-cases/` 报告里的 diff，再单 case 复跑：`rust-anything app replay . --case <name>`。
 - **CI 构建输入（TELE-97 实测修订）**：GitHub Actions 的 Ubuntu runner 不能用 `autoreconf` 从源码 clone 构建——aria2 1.37.0 自带 gettext 0.18 的 `po/Makefile.in.in` 与 runner 的 0.22 宏冲突（`make` 报 `check-macro-version` Error 1；`autopoint --force` 亦无效，连续两轮）。按 owner 授权改用同一 tag 的官方 release tarball：`https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0.tar.xz`，SHA-256 `60a420ad7085eb616cb6e2bdf0a7206d68ff3d37fb5a956dc44242eb2f79b66b`，校验后直接 `./configure`（无 autoreconf）。CI 与本地都用 OpenSSL 而非 AppleTLS；证书由 `gen_certs.py` 确定性生成，`scrub-cases.sh` 保证录制品不含私钥。
-- 构建依赖以 aria2 官方 README 为准；`--without-libssh2` 是阶段 1 基线，阶段 6 重建（加 `--with-libssh2`）后重录 FTP/SFTP 用例并在 `rust/DECISIONS.md` 记 ADR。
 
 ## 9. 验收对照
 
