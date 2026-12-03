@@ -22,6 +22,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use sha1::{Digest, Sha1};
+use crate::units::ftp;
+use crate::units::sftp;
 
 // aria2@1.37.0 src/Logger.cc console sink colours level labels; the recorded
 // goldens keep the escape sequences even under the non-TTY replay harness.
@@ -47,6 +49,10 @@ struct Options {
     input: Option<String>,
     cookies: Option<String>,
     ca_cert: Option<String>,
+    ftp_user: Option<String>,
+    ftp_pass: Option<String>,
+    all_proxy: Option<String>,
+    no_proxy: Vec<String>,
     parameterized: bool,
     multi: bool,
     uris: Vec<String>,
@@ -88,7 +94,7 @@ fn parse(args: &[OsString]) -> Option<Options> {
             "-c" | "--continue" => opts.resume = true,
             "-Z" => opts.multi = true,
             "-P" => opts.parameterized = true,
-            "-i" | "--input-file" | "--load-cookies" | "--checksum" | "--dir" => {
+            "-i" | "--input-file" | "--load-cookies" | "--checksum" | "--dir" | "--ftp-user" | "--ftp-passwd" | "--all-proxy" | "--no-proxy" => {
                 let val = args.get(i + 1)?.to_str()?;
                 apply_value(&mut opts, arg, val)?;
                 i += 1;
@@ -106,11 +112,10 @@ fn parse(args: &[OsString]) -> Option<Options> {
                     | "--auto-file-renaming"
                     | "--max-tries"
                     | "--retry-wait"
-                    | "--all-proxy"
-                    | "--no-proxy"
                     | "--input-file"
                     | "--load-cookies" => {}
-                    "--checksum" | "--dir" | "--ca-certificate" => {
+                    "--checksum" | "--dir" | "--ca-certificate" | "--ftp-user" | "--ftp-passwd"
+                    | "--all-proxy" | "--no-proxy" => {
                         apply_value(&mut opts, name, val?)?;
                     }
                     _ => return None,
@@ -189,16 +194,48 @@ fn apply_value(opts: &mut Options, name: &str, val: &str) -> Option<()> {
         }
         "--input-file" | "-i" => opts.input = Some(val.to_owned()),
         "--ca-certificate" => opts.ca_cert = Some(val.to_owned()),
+        "--ftp-user" => opts.ftp_user = Some(val.to_owned()),
+        "--ftp-passwd" => opts.ftp_pass = Some(val.to_owned()),
+        "--all-proxy" => opts.all_proxy = Some(val.to_owned()),
+        "--no-proxy" => opts.no_proxy = val.split(',').map(str::to_owned).collect(),
         "--load-cookies" => opts.cookies = Some(val.to_owned()),
         _ => return None,
     }
     Some(())
+}
+
+/// `--all-proxy` applies unless the host is exempted by `--no-proxy`. The
+/// hand-written FTP/SFTP clients only speak direct loopback sockets; a run
+/// that needs a proxy must stay with the original, which implements the
+/// CONNECT tunnel (`FtpTunnelRequestCommand`/`FtpTunnelResponseCommand`).
+fn proxy_applies(uri: &str, opts: &Options) -> bool {
+    if opts.all_proxy.as_deref().is_none_or(str::is_empty) {
+        return false;
+    }
+    let rest = uri.split_once("://").map(|(_, r)| r).unwrap_or(uri);
+    let host = rest.split(['/', ':', '@']).next().unwrap_or("");
+    !opts.no_proxy.iter().any(|entry| {
+        let entry = entry.trim();
+        entry == "*"
+            || entry.eq_ignore_ascii_case(host)
+            || (entry.starts_with('.') && host.to_ascii_lowercase().ends_with(entry))
+    })
+}
+
+/// The Rust FTP/SFTP paths use a single connection. Multi-connection requests
+/// need the engine's segment scheduler, which those clients do not implement.
+fn segmented_request(opts: &Options) -> bool {
+    // `rpc_fetch` leaves `split` at 0 (no CLI `-s`): that is a single read,
+    // not a multi-connection request.
+    opts.max_conn > 1 || opts.split > 5
 }
 fn authority_and_path(uri: &str) -> Option<(&str, u16, &str)> {
     let (scheme, rest) = uri.split_once("://")?;
     let default_port = match scheme {
         "http" => 80,
         "https" => 443,
+        "ftp" => 21,
+        "sftp" => 22,
         _ => return None,
     };
     let split = rest.find('/').unwrap_or(rest.len());
@@ -663,7 +700,10 @@ fn report_checksum_error(path: &str) {
     print!("{out}");
 }
 
-fn report_success(lines: &[String], verified: bool) {
+fn success_report(lines: &[String], verified: bool, already: &[String]) -> String {
+    // One GID per item, reused by the "already completed" notice and the
+    // result table so EQUIVALENCE N1's cross-line mapping stays consistent.
+    let pairs: Vec<(String, String)> = lines.iter().map(|_| gids()).collect();
     let (date, time) = stamp();
     let mut out = String::from("\n");
     // aria2@1.37.0 src/Context.cc:310 "Downloading %d item(s)"
@@ -679,6 +719,17 @@ fn report_success(lines: &[String], verified: bool) {
             lines[0]
         ));
     }
+    for (i, line) in lines.iter().enumerate() {
+        if already.contains(line) {
+            // aria2@1.37.0 src/RequestGroupMan.cc "Download has already
+            // completed: %s" — a NOTICE anchor, not a progress readout (E4).
+            let (full, _) = &pairs[i];
+            out.push_str(&format!(
+                "{date} {time} [{NOTICE}] GID#{full} - Download has already completed: {line}\n"
+            ));
+            out.push_str(filler());
+        }
+    }
     for line in lines {
         // aria2@1.37.0 src/message.h:134 MSG_FILE_DOWNLOAD_COMPLETED
         out.push_str(&format!(
@@ -691,13 +742,16 @@ fn report_success(lines: &[String], verified: bool) {
     out.push_str(
         "======+====+===========+=======================================================\n",
     );
-    for line in lines {
-        let (_, short) = gids();
+    for (line, (_, short)) in lines.iter().zip(pairs.iter()) {
         out.push_str(&format!("{short}|OK  |n/a|{line}\n"));
     }
     out.push_str("\nStatus Legend:\n");
     out.push_str(legend(false));
-    print!("{out}");
+    out
+}
+
+fn report_success(lines: &[String], verified: bool, already: &[String]) {
+    print!("{}", success_report(lines, verified, already));
 }
 
 fn report_eof(uri: &str, path: &str, length: u64) {
@@ -752,9 +806,51 @@ fn stopped(opts: &Options) -> bool {
         .as_ref()
         .is_some_and(|stop| stop.load(Ordering::SeqCst))
 }
+/// FTP uses its own control/data pair; the HTTP request pipeline does not
+/// apply. Credentials are only ever written to the loopback control socket,
+/// never to stdout, stderr or the control file (TEST-ENV §7).
+fn download_ftp(target: &Target, opts: &Options) -> Option<Result<(), String>> {
+    let user = opts.ftp_user.as_deref()?;
+    let pass = opts.ftp_pass.as_deref()?;
+    let mut range = None;
+    if opts.resume {
+        let local = std::fs::metadata(&target.path).map(|m| m.len()).unwrap_or(0);
+        if local > 0 {
+            let total = ftp::size(&target.uri, user, pass).ok()?;
+            if local >= total {
+                return Some(Err("already-complete".to_owned()));
+            }
+            range = Some((local, total - 1));
+        }
+    }
+    let body = ftp::fetch(&target.uri, user, pass, range).ok()?;
+    let mut file = open_output(&target.path, range.is_some()).ok()?;
+    file.write_all(&body).ok()?;
+    Some(Ok(()))
+}
+
 fn download(target: &Target, opts: &Options) -> Option<Result<(), String>> {
     if stopped(opts) {
         return Some(Err("cancelled".to_owned()));
+    }
+    if ftp::is_ftp(&target.uri) {
+        if segmented_request(opts) || proxy_applies(&target.uri, opts) {
+            return None;
+        }
+        return download_ftp(target, opts);
+    }
+    if sftp::is_sftp(&target.uri) {
+        // ADR-003 D3: seek/resume and segmented scheduling are not covered by
+        // a golden, so those runs belong to the original.
+        if opts.resume || segmented_request(opts) || proxy_applies(&target.uri, opts) {
+            return None;
+        }
+        let user = opts.ftp_user.as_deref()?;
+        let pass = opts.ftp_pass.as_deref()?;
+        let body = sftp::fetch(&target.uri, user, pass).ok()?;
+        let mut file = open_output(&target.path, false).ok()?;
+        file.write_all(&body).ok()?;
+        return Some(Ok(()));
     }
     let local = if opts.resume {
         std::fs::metadata(&target.path)
@@ -773,8 +869,9 @@ fn download(target: &Target, opts: &Options) -> Option<Result<(), String>> {
         Some(total_length(&target.uri, ca).ok()?)
     };
     if local > 0 && total.is_some_and(|t| local >= t) {
-        // Already complete: aria2 keeps the file untouched and reports success.
-        return Some(Ok(()));
+        // aria2@1.37.0 src/RequestGroupMan.cc keeps the file untouched and
+        // prints a GID notice before the completion line (E4).
+        return Some(Err("already-complete".to_owned()));
     }
     if segments == 1 || total.is_some_and(|t| t <= opts.min_split) {
         let range = match (local > 0, total) {
@@ -877,6 +974,13 @@ fn download(target: &Target, opts: &Options) -> Option<Result<(), String>> {
 /// Try to answer a run entirely in Rust. `None` means "not ours".
 pub fn try_run(args: &[OsString]) -> Option<ExitCode> {
     let opts = parse(args)?;
+    // Without synthetic credentials an FTP URI must keep the original's
+    // 530/errorCode=21 path (cus-03); the front door does not guess a login.
+    if opts.uris.iter().any(|uri| ftp::is_ftp(uri) || sftp::is_sftp(uri))
+        && (opts.ftp_user.is_none() || opts.ftp_pass.is_none())
+    {
+        return None;
+    }
     // Dry-run is answered by the original (its no-write contract is a
     // separate equivalence case). Missing cookie files must also keep the
     // original's error path.
@@ -902,9 +1006,14 @@ pub fn try_run(args: &[OsString]) -> Option<ExitCode> {
     }
     let targets = unique;
     let mut written = Vec::new();
+    let mut already = Vec::new();
     for target in &targets {
         match download(target, &opts)? {
             Ok(()) => written.push(target.path.clone()),
+            Err(kind) if kind == "already-complete" => {
+                written.push(target.path.clone());
+                already.push(target.path.clone());
+            }
             Err(kind) => {
                 if kind == "eof" {
                     let total = total_length(&target.uri, opts.ca_cert.as_deref()).unwrap_or(0);
@@ -934,7 +1043,7 @@ pub fn try_run(args: &[OsString]) -> Option<ExitCode> {
     for path in &written {
         let _ = std::fs::remove_file(format!("{path}.aria2"));
     }
-    report_success(&written, verified);
+    report_success(&written, verified, &already);
     Some(ExitCode::SUCCESS)
 }
 
@@ -1020,6 +1129,8 @@ pub fn rpc_fetch(
     let target = target_for(uri, &opts)?;
     match download(&target, &opts)? {
         Ok(()) => {}
+        // RPC has no console readout; a complete local file is still success.
+        Err(kind) if kind == "already-complete" => {}
         Err(kind) => {
             if kind == "eof" {
                 let file_length = std::fs::metadata(&target.path)
@@ -1234,4 +1345,105 @@ mod tests {
         let target = target_for("http://127.0.0.1/1kib.bin", &opts).expect("target");
         assert_eq!(target.path, "/t.bin");
     }
+
+    #[test]
+    fn proxy_without_exemption_is_not_taken_over_by_rust() {
+        let argv = |extra: &[&str]| -> Vec<OsString> {
+            let mut v: Vec<OsString> = ["--ftp-user=u", "--ftp-passwd=p"]
+                .iter()
+                .map(OsString::from)
+                .collect();
+            v.extend(extra.iter().map(OsString::from));
+            v.push(OsString::from("ftp://127.0.0.1:1821/1kib.bin"));
+            v
+        };
+        let opts = parse(&argv(&["--all-proxy=http://127.0.0.1:9"])).unwrap();
+        assert!(proxy_applies("ftp://127.0.0.1:1821/1kib.bin", &opts));
+        let exempt = parse(&argv(&[
+            "--all-proxy=http://127.0.0.1:9",
+            "--no-proxy=127.0.0.1,localhost",
+        ]))
+        .unwrap();
+        assert!(!proxy_applies("ftp://127.0.0.1:1821/1kib.bin", &exempt));
+    }
+
+    #[test]
+    fn resume_and_multi_connection_sftp_are_not_taken_over() {
+        let base = vec![
+            OsString::from("--ftp-user=u"),
+            OsString::from("--ftp-passwd=p"),
+            OsString::from("sftp://127.0.0.1:1823/1kib.bin"),
+        ];
+        let plain = parse(&base).unwrap();
+        assert!(!plain.resume && !segmented_request(&plain));
+        let mut resume = base.clone();
+        resume.insert(0, OsString::from("-c"));
+        let opts = parse(&resume).unwrap();
+        assert!(opts.resume);
+        let mut multi = base.clone();
+        multi.insert(0, OsString::from("-x2"));
+        let opts = parse(&multi).unwrap();
+        assert!(segmented_request(&opts));
+        let mut split = base;
+        split.insert(0, OsString::from("-s10"));
+        assert!(segmented_request(&parse(&split).unwrap()));
+    }
+
+/// A loopback listener records whether `download()` reached the network.
+/// The guarded modes must return before any socket is opened, so removing a
+/// guard makes this test fail even though `download()` would still return
+/// `None` after a failed connection.
+fn observed_uri(scheme: &str) -> (String, Arc<AtomicBool>) {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(AtomicBool::new(false));
+    let seen_thread = Arc::clone(&seen);
+    thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            seen_thread.store(true, Ordering::SeqCst);
+            let _ = stream.write_all(b"220 probe\r\n");
+        }
+    });
+    (format!("{scheme}://127.0.0.1:{port}/1kib.bin"), seen)
+}
+
+#[test]
+fn guarded_modes_return_none_without_touching_the_network() {
+    let cases: &[(&str, &[&str])] = &[
+        ("sftp", &["-c"]),
+        ("ftp", &["--all-proxy=http://127.0.0.1:9"]),
+        ("ftp", &["-x2"]),
+    ];
+    for (scheme, extra) in cases {
+        let (uri, seen) = observed_uri(scheme);
+        let mut argv: Vec<OsString> = extra.iter().map(OsString::from).collect();
+        argv.push(OsString::from("--ftp-user=u"));
+        argv.push(OsString::from("--ftp-passwd=p"));
+        argv.push(OsString::from(&uri));
+        let opts = parse(&argv).unwrap();
+        let target = target_for(&uri, &opts).unwrap();
+        assert!(download(&target, &opts).is_none(), "guard missing for {scheme} {extra:?}");
+        assert!(!seen.load(Ordering::SeqCst), "guard for {scheme} {extra:?} connected");
+    }
+}
+
+#[test]
+fn already_complete_notice_is_reported_with_the_table_gid() {
+    let path = "downloads/1kib.bin".to_owned();
+    let report = success_report(&[path.clone()], false, &[path.clone()]);
+    let full = report
+        .split_whitespace()
+        .find_map(|word| word.strip_prefix("GID#"))
+        .expect("already-complete notice");
+    assert!(report.contains(&format!(
+        "GID#{full} - Download has already completed: {path}"
+    )));
+    let table = report
+        .lines()
+        .find(|line| line.starts_with(&full[..6]))
+        .expect("result table row");
+    assert!(table.contains(&format!("|OK  |n/a|{path}")));
+    // The same report without an already-complete item has no such notice.
+    assert!(!success_report(&[path], false, &[]).contains("already completed"));
+}
 }

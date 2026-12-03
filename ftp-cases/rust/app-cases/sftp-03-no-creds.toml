@@ -1,0 +1,4 @@
+bin.name = "aria2c"
+args = ["sftp://127.0.0.1:1823/1kib.bin"]
+status.code = 1
+fs.sandbox = true

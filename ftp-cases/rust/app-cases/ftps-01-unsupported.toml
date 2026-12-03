@@ -1,0 +1,4 @@
+bin.name = "aria2c"
+args = ["--ftp-user=aria2test", "--ftp-passwd=zzz123", "ftps://127.0.0.1:1822/1kib.bin"]
+status.code = 1
+fs.sandbox = true

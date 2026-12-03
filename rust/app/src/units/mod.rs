@@ -2,6 +2,8 @@
 
 pub mod bt;
 pub mod metainfo;
+pub mod ftp;
+pub mod sftp;
 mod uri;
 pub mod tracker;
 

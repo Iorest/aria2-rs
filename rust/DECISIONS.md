@@ -8,6 +8,7 @@
 |---|---|---|---|
 | ADR-001 | C++ 无单元级 bridge/record，采用 app replay + 手写契约测试 | Accepted | 2026-11-27 |
 | ADR-002 | DHT（BEP-5）/ MSE 加密握手行为契约与阶段 4 领取边界 | Accepted | 2026-12-02 |
+| ADR-003 | SFTP 纯 Rust 实现（russh + russh-sftp）与 FTPS 边界 | Accepted | 2026-12-03 |
 
 ---
 
@@ -181,3 +182,33 @@ Everything required is in place. Language runtimes and wasm are optional: each m
 - owner 已于 2026-12-02 确认本 ADR（确认来源见状态行）；`bt-dht` / `bt-mse` 仍须按 D2/D3 先补契约用例后单独领取，本次落地不领取。
 - 加入可控本地 MSE/DHT 节点并录制到 golden 后，重评 D2/D3 的回落边界。
 - 上游 ADR-001 的重评条件触发时，一并复核本 ADR 的验收通道。
+
+---
+
+## ADR-003 SFTP 纯 Rust 实现（russh + russh-sftp）与 FTPS 边界
+
+- **状态**：Accepted（2026-12-03；依据 TELE-102 分诊结论中 owner 已确认的验收标准：`docs/DEPENDENCIES.md` §3/§5 选定 russh + russh-sftp、ssh2 弃用；本 ADR 只固化认证方式、SFTP 语义与原版差分）。
+- **日期**：2026-12-03
+- **影响范围**：`sftp` 单元（阶段 6）、`ftp-cases/` 录制根、`test-env/sftp_server.py`、CI 中的原版重建参数。
+
+### 背景与一手证据
+
+1. aria2@1.37.0 `src/InitiateConnectionCommandFactory.cc:73-84` 把 `ftp` 与 `sftp` 一起交给 `FtpInitiateConnectionCommand`；`src/SftpNegotiationCommand.cc:107-116` 用 `AuthConfig` 的 user/password 调 `sshAuthPassword`，随后 `sshSFTPOpen(path)`。
+2. `src/AuthConfigFactory.cc` 的 FTP/SFTP 分支：URI 无 userinfo 时回落到 `--ftp-user` / `--ftp-passwd`（本仓阶段 6 只使用 `test-env/ports.env` 的 owner 已批准合成常量，不读 `--netrc`、不读真实 `~/.ssh`）。
+3. 本机按 `docs/TEST-ENV.md` §8 的 tarball（SHA-256 `60a420ad...`）加 `--with-libssh2` 重建原版，二进制 SHA-256 `c0d1ca436041bad66b36804ee91ac432de106f9cddaf903f737afa9f1fc9259f`；`configure` 输出 `Libssh2: yes`。原版对 `sftp://127.0.0.1:1823/1kib.bin` 正向下载 exit 0、产物 1024 字节，录制于 `ftp-cases/rust/app-cases/sftp-01-single.*`。
+4. **FTPS 边界**：同一原版对 `ftps://127.0.0.1:1822/1kib.bin` 报 `errorCode=1 ftps is not supported yet.`（`InitiateConnectionCommandFactory.cc:88`；录制于 `ftps-01-unsupported`）。因此阶段 6 不实现 `ftps://` 正向下载——没有原版行为可比较，实现它会违反 E1/E5。1822 夹具只作为错误路径录制目标，不宣称正向等价。
+
+### 决策
+
+- **D1 协议栈**：`sftp` 单元用 russh 0.54 + russh-sftp 4.0（纯 Rust），不引入 ssh2/libssh2 C 绑定；依 `docs/DEPENDENCIES.md` §5，ssh2 弃用。依赖已登记在 §3，`rust/MAP.md` §4 的登记前置已完成。
+- **D2 认证与主机密钥**：只处理 `127.0.0.1` / `localhost` 的 SFTP URI；其他主机返回 `None` 交原版。认证只用 `--ftp-user` / `--ftp-passwd`（合成常量）；主机密钥由 `test-env/setup.sh` 以固定种子生成 Ed25519 私钥（落在不进 git、不被 `--fresh` 快照的 `test-env/run/`），loopback 内接受该密钥，不做 known_hosts 校验——非 loopback 永不进入本客户端。
+- **D3 SFTP/FTP 语义边界**：实现 SFTP `open(path)` / `read` / `stat` 的只读下载路径（对应原版 `SftpNegotiationCommand` 的 SEQ_SFTP_OPEN/stat/seek 子集）；不实现写、改名、符号链接、目录列举。续传（`sftpSeek`）、`-x>1` 或 `-s>5` 分段调度以及 `--all-proxy` 生效且无 `--no-proxy` 豁免的 FTP/SFTP 运行未覆盖：前门不接管，回落原版（CONNECT 隧道由 `FtpTunnelRequestCommand`/`FtpTunnelResponseCommand` 在原版完成），避免伪造未验证行为或代理绕过。`-s2`/`-k1M` 不产生多连接，仍由 Rust 单连接应答，产物字节等价且连接数属 E20 不比较。复审实测：`-c` 的 SFTP 与无豁免的 `--all-proxy` FTP 均回落，产物与退出码与原版一致；三种回落与 NOTICE 已由集成测试钉住（撤回补丁即红）。
+- **D4 差分证据**：`ftp-cases/` 6 例，原版 6/6；Rust 前门 6/6，其中 4 条正向（ftp-01/02、sftp-01/02）由 Rust 应答、2 条错误路径（无凭据 SFTP、不支持的 FTPS）回落，fallback 33.3% = 2/6。产物字节、目录结构、exit code、归一化后的 stdout 与 .aria2 文件均按 E1/E2/E8/E9/E11/E12 比对。
+- **D5 网络边界**：新增端口 FTPS 1822、SFTP 1823 全部绑定 127.0.0.1，`serve.sh check` 逐端口断言；无外网地址、无真实凭据，回放 stdout/stderr/服务器日志/控制文件不含口令明文。
+
+### 触发重评条件
+
+- `russh` 主机密钥校验策略要扩到非 loopback 时，必须先引入 known_hosts 等价契约并经 owner 确认。
+- 若后续原版升级支持 `ftps://` 并录制到正向 golden，再重评 D4 的 FTPS 边界；在此之前不做正向 FTPS 实现。
+- 上游 ADR-001 的重评条件触发时，一并复核本 ADR 的验收通道。
+

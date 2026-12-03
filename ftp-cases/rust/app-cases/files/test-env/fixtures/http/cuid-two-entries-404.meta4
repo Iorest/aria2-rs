@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<metalink xmlns='urn:ietf:params:xml:ns:metalink'>
+  <file name='first.bin'><size>1024</size>
+    <url>http://127.0.0.1:18080/status/404</url>
+  </file>
+  <file name='second.bin'><size>1024</size>
+    <url>http://localhost:18080/status/404</url>
+  </file>
+</metalink>

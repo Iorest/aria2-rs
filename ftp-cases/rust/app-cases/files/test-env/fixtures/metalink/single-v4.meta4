@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<metalink xmlns='urn:ietf:params:xml:ns:metalink'>
+  <file name='1mib.bin'>
+    <size>1048576</size>
+    <hash type='sha-1'>ecfc8e86fdd83811f9cc9bf500993b63069923be</hash>
+    <url>http://127.0.0.1:18080/1mib.bin</url>
+  </file>
+</metalink>

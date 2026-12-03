@@ -45,3 +45,10 @@
 - 非 404 的 4xx 按 aria2 规律映射到 errorCode=22 + `The response status is not successful. status=N`（`HttpSkipResponseCommand.cc:240`），`http_status_maps_to_aria2_error_code` 单测钉住；0 字节 EOF 控制文件不写 in-flight 条目（39 字节）。本轮又因本机 18080 被另一工作区服务器占用，403/0 字节两条未写入 `metalink-cases/`；`test-env/httpserver.py` 已提供 `/status/<code>` 端点供后续补录，G4 5.0% 与单测覆盖当前修复。
 - 0 字节 EOF 控制文件的 `pieceLength` 按 `Metalink2RequestGroup.cc:256` 的 `PREF_PIECE_LENGTH` 默认 1 MiB，与 entry 声明的 `<size>` 无关；本机原版对 size=256..2097152 的探针均为 1 MiB，`eof_control_file_uses_default_piece_length_and_no_inflight_at_zero` 单测钉住 39 字节、1 MiB pieceLength、0 in-flight。
 - 401 按 aria2 专属码 24 + `HttpSkipResponseCommand.cc:215 Authorization failed.` 输出，`ml-30-status-401` 已录制（本机 18080 被另一工作区服务器占用，但其 `/status` 端点兼容，故该例可直接录制）。Content-Length 与 Metalink `<size>` 不符时按原版做 `Range: 0-(size-1)` 同 URI 重试，200 或短 206 均以 errorCode=8 收尾；六格矩阵（size/CL/实发）已 A/B 逐字对拍，但 `/zero/<n>` 端点在占用 18080 的旧实例上不存在，相关用例待端口释放后补录。
+
+## 阶段 6 更新（TELE-102，2026-12-03）
+- 位置：阶段 0–5 已收口；阶段 6（FTP/SFTP）在任务分支完成，等待明镜/验收。
+- 新增：`rust/app/src/units/ftp.rs`、`rust/app/src/units/sftp.rs`、`ftp-cases/` 6 例、`cases/ftp.jsonl`、`test-env/{ftpsd,sftp_server,replay-ftp}.py|sh`；russh/russh-sftp 依赖与 ADR-003。
+- 基线：CLI 根 FTP 正向 3 例改由 Rust 应答；`ftp-cases/` 原版 6/6、前门 6/6、正向 4/4 由 Rust 应答、fallback 33.3%（2/6，两条错误路径）。
+- 已知差异：原版 1.37.0 不支持 `ftps://`（`ftps-01-unsupported` 为唯一 FTPS golden）；SFTP 只实现只读下载，续传/分块与 HTTP 代理隧道未覆盖，相关用例回落原版；非 loopback SFTP URI 一律回落。阶段 2/3/4/5 转来的 lift 项仍留阶段 7。
+- 明镜复审后的回落边界（2026-12-03）：`-c` 的 SFTP、`-x>1` 或 `-s>5` 的分段请求、`--all-proxy` 生效且无 `--no-proxy` 豁免的 FTP/SFTP 一律回落；`original::run` 在该情形不再注入录制用的 `--no-proxy`，避免把用户选定的代理静默豁免。FTP/SFTP 的「本地文件已完成」路径补原版 `Download has already completed` NOTICE，GID 与结果表一致（N1）。第二轮复审补 2 条集成测试：三种回落守卫用 loopback listener 断言「不触网即返回 None」，NOTICE 用 `success_report` 断言长 GID 与结果表短 GID 同源；逐条撤回补丁均变红。

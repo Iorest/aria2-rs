@@ -96,6 +96,8 @@ $ find . -path ./.git -prune -o \( -name "*.cc" -o -name "*.h" -o -name "*.c" \)
 | N7 | Metalink 3/4 语义（状态机） | none（作为 crate） | `metalink`（quick-xml + sha*/md-5 组合，非静默——组合件已在上表登记） | `src/MetalinkParserStateMachine.cc` 等 26 文件 | 5 |
 | N8 | 宽松 URI 解析 | none（url crate 不等价） | `uri-parse` | `src/uri.cc`、`src/uri_split.c` | 2 |
 | N9 | RPC 方法层（约 30 个方法语义） | none | `rpc-methods`（serde_json 之上） | `src/RpcMethodImpl.cc` | 3 |
+| N10 | FTP 控制面与数据通道（USER/PASV/REST/RETR） | partial | `ftp` | `src/FtpNegotiationCommand.cc`、`src/FtpDownloadCommand.cc` | 6 |
+| N11 | SFTP 只读下载（russh + russh-sftp 组合，ssh2 弃用） | partial | `sftp` | `src/SftpNegotiationCommand.cc`、`src/SSHSession.cc` | 6 |
 | U1 | gettext 本地化消息 | unknown | 等 TELE-89 契约定英文基线；若需本地化再议 i18n 方案 | `src/usage_text.h`、`lib/gettext.h` | — |
 | U2 | adler32 crate | unknown | 核实 `adler` 维护性，否则手写 | `src/Adler32MessageDigestImpl.cc` | 2 |
 | U3 | WebSocket 会话/通知行为对齐 | unknown until replay | 以 TELE-97 录制用例裁定 tokio-tungstenite 偏差 | `src/WebSocketSession.cc` | 3 |

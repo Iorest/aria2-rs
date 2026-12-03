@@ -25,6 +25,25 @@ PY
 
 # --- Deterministic certificates: identical bytes on every fresh checkout. ---
 python3 test-env/gen_certs.py
+# --- Deterministic loopback SSH host key (run/ is not snapshotted by --fresh). ---
+python3 - <<'PY'
+import hashlib
+from pathlib import Path
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+seed = hashlib.sha256(b"aria2-rs/loopback-sftp-host-key/v1").digest()
+key = Ed25519PrivateKey.from_private_bytes(seed)
+Path("test-env/run/ssh_host_key").write_bytes(
+    key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.OpenSSH,
+        serialization.NoEncryption(),
+    )
+)
+Path("test-env/run/ssh_host_key").chmod(0o600)
+PY
 
 # --- Deterministic BitTorrent metainfo and peer swarm fixtures (stage 4). ---
 python3 test-env/gen_bt_fixtures.py >/dev/null

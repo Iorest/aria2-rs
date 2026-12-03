@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<metalink xmlns='urn:ietf:params:xml:ns:metalink'>
+  <file name='multi.bin'>
+    <size>1048576</size>
+    <url priority='1'>http://127.0.0.1:18080/trunc/1mib.bin/524288</url>
+    <url priority='2'>http://localhost:18080/trunc/1mib.bin/262144</url>
+  </file>
+</metalink>

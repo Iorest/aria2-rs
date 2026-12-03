@@ -1,0 +1,39 @@
+{
+  "schema": "rust-anything/app-cases@1",
+  "name": "aria2c",
+  "run": [
+    "env/aria2-1.37.0/bin/aria2c",
+    "--no-conf",
+    "--dir=downloads",
+    "--allow-overwrite=true",
+    "--auto-file-renaming=false",
+    "--all-proxy=http://127.0.0.1:9",
+    "--no-proxy=127.0.0.1,localhost",
+    "--max-tries=1",
+    "--retry-wait=0",
+    "--ca-certificate=test-env/certs/ca.crt"
+  ],
+  "normalize": [
+    "timestamps"
+  ],
+  "normalizers": {
+    "argv0": "(?m)^[^\\n]*aria2c: unrecognized option [`']",
+    "date": "\\b\\d{2}/\\d{2}\\b",
+    "speed": "\\s+(?:n/a|[0-9]+(?:\\.[0-9]+)?[KMGTP]?i?B/s)",
+    "src-line": "\\d+\\]"
+  },
+  "timeout_secs": 120,
+  "fresh": [
+    "test-env/fixtures",
+    "test-env/certs",
+    "downloads"
+  ],
+  "recorded": [
+    "ftp-01-single",
+    "ftp-02-subdir",
+    "sftp-01-single",
+    "sftp-02-subdir",
+    "sftp-03-no-creds",
+    "ftps-01-unsupported"
+  ]
+}
