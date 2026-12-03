@@ -700,7 +700,7 @@ fn report_checksum_error(path: &str) {
     print!("{out}");
 }
 
-fn report_success(lines: &[String], verified: bool, already: &[String]) {
+fn success_report(lines: &[String], verified: bool, already: &[String]) -> String {
     // One GID per item, reused by the "already completed" notice and the
     // result table so EQUIVALENCE N1's cross-line mapping stays consistent.
     let pairs: Vec<(String, String)> = lines.iter().map(|_| gids()).collect();
@@ -747,7 +747,11 @@ fn report_success(lines: &[String], verified: bool, already: &[String]) {
     }
     out.push_str("\nStatus Legend:\n");
     out.push_str(legend(false));
-    print!("{out}");
+    out
+}
+
+fn report_success(lines: &[String], verified: bool, already: &[String]) {
+    print!("{}", success_report(lines, verified, already));
 }
 
 fn report_eof(uri: &str, path: &str, length: u64) {
@@ -1384,4 +1388,62 @@ mod tests {
         split.insert(0, OsString::from("-s10"));
         assert!(segmented_request(&parse(&split).unwrap()));
     }
+
+/// A loopback listener records whether `download()` reached the network.
+/// The guarded modes must return before any socket is opened, so removing a
+/// guard makes this test fail even though `download()` would still return
+/// `None` after a failed connection.
+fn observed_uri(scheme: &str) -> (String, Arc<AtomicBool>) {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(AtomicBool::new(false));
+    let seen_thread = Arc::clone(&seen);
+    thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            seen_thread.store(true, Ordering::SeqCst);
+            let _ = stream.write_all(b"220 probe\r\n");
+        }
+    });
+    (format!("{scheme}://127.0.0.1:{port}/1kib.bin"), seen)
+}
+
+#[test]
+fn guarded_modes_return_none_without_touching_the_network() {
+    let cases: &[(&str, &[&str])] = &[
+        ("sftp", &["-c"]),
+        ("ftp", &["--all-proxy=http://127.0.0.1:9"]),
+        ("ftp", &["-x2"]),
+    ];
+    for (scheme, extra) in cases {
+        let (uri, seen) = observed_uri(scheme);
+        let mut argv: Vec<OsString> = extra.iter().map(OsString::from).collect();
+        argv.push(OsString::from("--ftp-user=u"));
+        argv.push(OsString::from("--ftp-passwd=p"));
+        argv.push(OsString::from(&uri));
+        let opts = parse(&argv).unwrap();
+        let target = target_for(&uri, &opts).unwrap();
+        assert!(download(&target, &opts).is_none(), "guard missing for {scheme} {extra:?}");
+        assert!(!seen.load(Ordering::SeqCst), "guard for {scheme} {extra:?} connected");
+    }
+}
+
+#[test]
+fn already_complete_notice_is_reported_with_the_table_gid() {
+    let path = "downloads/1kib.bin".to_owned();
+    let report = success_report(&[path.clone()], false, &[path.clone()]);
+    let full = report
+        .split_whitespace()
+        .find_map(|word| word.strip_prefix("GID#"))
+        .expect("already-complete notice");
+    assert!(report.contains(&format!(
+        "GID#{full} - Download has already completed: {path}"
+    )));
+    let table = report
+        .lines()
+        .find(|line| line.starts_with(&full[..6]))
+        .expect("result table row");
+    assert!(table.contains(&format!("|OK  |n/a|{path}")));
+    // The same report without an already-complete item has no such notice.
+    assert!(!success_report(&[path], false, &[]).contains("already completed"));
+}
 }
