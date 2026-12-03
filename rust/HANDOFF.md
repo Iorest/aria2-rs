@@ -51,3 +51,4 @@
 - 新增：`rust/app/src/units/ftp.rs`、`rust/app/src/units/sftp.rs`、`ftp-cases/` 6 例、`cases/ftp.jsonl`、`test-env/{ftpsd,sftp_server,replay-ftp}.py|sh`；russh/russh-sftp 依赖与 ADR-003。
 - 基线：CLI 根 FTP 正向 3 例改由 Rust 应答；`ftp-cases/` 原版 6/6、前门 6/6、正向 4/4 由 Rust 应答、fallback 33.3%（2/6，两条错误路径）。
 - 已知差异：原版 1.37.0 不支持 `ftps://`（`ftps-01-unsupported` 为唯一 FTPS golden）；SFTP 只实现只读下载，续传/分块与 HTTP 代理隧道未覆盖，相关用例回落原版；非 loopback SFTP URI 一律回落。阶段 2/3/4/5 转来的 lift 项仍留阶段 7。
+- 明镜复审后的回落边界（2026-12-03）：`-c` 的 SFTP、`-x/-s/-k` 分段请求、`--all-proxy` 生效且无 `--no-proxy` 豁免的 FTP/SFTP 一律回落；`original::run` 在该情形不再注入录制用的 `--no-proxy`，避免把用户选定的代理静默豁免。FTP/SFTP 的「本地文件已完成」路径补原版 `Download has already completed` NOTICE，GID 与结果表一致（N1）。新增 5 条契约测试（含 PASV 端口溢出防 panic）与 2 条 fallback_args 测试。

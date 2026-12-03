@@ -202,7 +202,7 @@ Everything required is in place. Language runtimes and wasm are optional: each m
 
 - **D1 协议栈**：`sftp` 单元用 russh 0.54 + russh-sftp 4.0（纯 Rust），不引入 ssh2/libssh2 C 绑定；依 `docs/DEPENDENCIES.md` §5，ssh2 弃用。依赖已登记在 §3，`rust/MAP.md` §4 的登记前置已完成。
 - **D2 认证与主机密钥**：只处理 `127.0.0.1` / `localhost` 的 SFTP URI；其他主机返回 `None` 交原版。认证只用 `--ftp-user` / `--ftp-passwd`（合成常量）；主机密钥由 `test-env/setup.sh` 以固定种子生成 Ed25519 私钥（落在不进 git、不被 `--fresh` 快照的 `test-env/run/`），loopback 内接受该密钥，不做 known_hosts 校验——非 loopback 永不进入本客户端。
-- **D3 SFTP 语义边界**：实现 `open(path)` / `read` / `stat` 的只读下载路径（对应原版 `SftpNegotiationCommand` 的 SEQ_SFTP_OPEN/stat/seek 子集）；不实现写、改名、符号链接、目录列举。续传（`sftpSeek`）与分块调度未覆盖时不接管，回落原版，避免伪造未验证行为。
+- **D3 SFTP/FTP 语义边界**：实现 SFTP `open(path)` / `read` / `stat` 的只读下载路径（对应原版 `SftpNegotiationCommand` 的 SEQ_SFTP_OPEN/stat/seek 子集）；不实现写、改名、符号链接、目录列举。续传（`sftpSeek`）、`-x/-s/-k` 分段调度以及 `--all-proxy` 生效且无 `--no-proxy` 豁免的 FTP/SFTP 运行未覆盖：前门不接管，回落原版（CONNECT 隧道由 `FtpTunnelRequestCommand`/`FtpTunnelResponseCommand` 在原版完成），避免伪造未验证行为或代理绕过。复审实测：`-c` 的 SFTP 与无豁免的 `--all-proxy` FTP 均回落，产物与退出码与原版一致。
 - **D4 差分证据**：`ftp-cases/` 6 例，原版 6/6；Rust 前门 6/6，其中 4 条正向（ftp-01/02、sftp-01/02）由 Rust 应答、2 条错误路径（无凭据 SFTP、不支持的 FTPS）回落，fallback 33.3% = 2/6。产物字节、目录结构、exit code、归一化后的 stdout 与 .aria2 文件均按 E1/E2/E8/E9/E11/E12 比对。
 - **D5 网络边界**：新增端口 FTPS 1822、SFTP 1823 全部绑定 127.0.0.1，`serve.sh check` 逐端口断言；无外网地址、无真实凭据，回放 stdout/stderr/服务器日志/控制文件不含口令明文。
 
