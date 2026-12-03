@@ -4,8 +4,7 @@
 //! whether an argument is a stream URI; `src/download_helper.cc:451` throws
 //! `MSG_UNRECOGNIZED_URI` (`src/message.h:108`) when it is not a stream URI,
 //! magnet link or local torrent/metalink file. This module reproduces only
-//! that rejection path; every argument that looks like a URI is still handed
-//! to the original.
+//! that rejection path; other arguments are passed through to the next handler.
 // Explicit `to_str()` failure is a deliberate decline-to-handle, not an error.
 #![allow(clippy::question_mark)]
 use std::ffi::OsString;
@@ -15,7 +14,7 @@ use std::process::ExitCode;
 use clap::ArgMatches;
 
 /// Returns an exit code when an argument is definitely an unsupported URI,
-/// otherwise `None` so the caller falls back to the original.
+/// otherwise `None` so the caller declines.
 pub fn dispatch(matches: &ArgMatches) -> Option<ExitCode> {
     // `-i` / `--load-cookies` take file names; `-Z` expands parameterized URIs
     // (including the empty expansion, which prints "No files to download.").

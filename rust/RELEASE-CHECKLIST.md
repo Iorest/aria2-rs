@@ -23,3 +23,5 @@
 - `bt-peer` / `bt-dht` / `bt-mse` 与 `disk` 仍未领取（`rust/MAP.md`）；录制覆盖之外的 peer 下载、DHT 节点发现、MSE 握手不在等价范围。
 - 录制外的 invocation 由 `errors::unsupported()` 以 exit 1 拒绝；如需扩范围，先补录制用例与 ADR，再改代码。
 - `cargo clippy -- -D warnings` 尚有 18 条**先于本任务存在**的告警（rpc.rs、metainfo.rs、tracker.rs、ftp.rs 等）；本次新增代码引入的告警已清零，未据此改无关文件。CI 未把 clippy 设为硬门。
+- E6（`--stderr=true`）与 E19（`--log`）不在录制集内，lift 后由 `errors::unsupported()` 以 exit 1 拒绝；这属于等价范围的收缩，需 owner 按 `docs/EQUIVALENCE.md` §7 确认后才可扩展，不能让契约表继续默示等价。
+- E7 的 `--version` 与 `-h/--help` 已在 `errors::try_run` 实现（exit 0），`rust/cutover.sh` 预检可用；MT 带宽上限的延时计算由 `rate_delay` 单测钉住。

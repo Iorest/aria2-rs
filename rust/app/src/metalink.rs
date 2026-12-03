@@ -170,9 +170,13 @@ fn parse_rate(text: &str) -> Option<u64> {
 /// Enforce the recorded bandwidth cap on bytes already received. Aria2's
 /// progress readouts are normalized away, but the limit is a real option:
 /// the item must not outpace the cap the caller asked for.
+fn rate_delay(bytes: usize, rate: u64) -> f64 {
+    bytes as f64 / rate as f64
+}
+
 fn apply_rate(bytes: usize, args: &Args) {
     if let Some(rate) = args.rate.filter(|rate| *rate > 0) {
-        let seconds = bytes as f64 / rate as f64;
+        let seconds = rate_delay(bytes, rate);
         if seconds > 0.0 {
             std::thread::sleep(Duration::from_secs_f64(seconds));
         }
@@ -886,7 +890,7 @@ fn prepare_entry(entry: &Entry, args: &Args) -> Option<Prepared> {
 }
 
 /// Returns an exit code when the argv is a Metalink run entirely answerable in
-/// Rust, otherwise `None` so the front door falls back to the original.
+/// Rust, otherwise `None` so the runner declines the case.
 pub fn try_run(argv: &[OsString]) -> Option<ExitCode> {
     let args = parse_args(argv)?;
     if !args.paths.iter().any(|path| is_target(path, &args)) {
@@ -1116,6 +1120,12 @@ mod tests {
         assert!(explicit.auto_renaming);
         let overwrite = parse_args(&argv(&["--allow-overwrite=true", "x.meta4"])).unwrap();
         assert!(overwrite.allow_overwrite);
+    }
+
+    #[test]
+    fn rate_delay_matches_the_bandwidth_cap() {
+        assert_eq!(rate_delay(2048, 1024), 2.0);
+        assert_eq!(rate_delay(1024, 2048), 0.5);
     }
 
     #[test]

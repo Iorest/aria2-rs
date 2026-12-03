@@ -32,7 +32,7 @@ A Rust rewrite of aria2, behaviour-checked with rust-anything (GPL-2.0).
 
 ## 状态
 
-阶段 0–7 已收口（阶段 7 交付见 `rust/RELEASE-CHECKLIST.md`）：五通道录制用例 291/291、fallback=0；`rust/app/target/release/aria2c` 为不含回落路径的纯 Rust 二进制。阶段表见上游任务 TELE-88（Multica）。原版 aria2 仅作回放参考，退役/发布属不可回退，由 owner 按 `rust/cutover.sh` 决定。
+阶段 0–6 已收口；阶段 7 已交付、待审核（见 `rust/RELEASE-CHECKLIST.md`）：五通道录制用例 291/291、fallback=0；`rust/app/target/release/aria2c` 为不含回落路径的纯 Rust 二进制。阶段表见上游任务 TELE-88（Multica）。原版 aria2 仅作回放参考，退役/发布属不可回退，由 owner 按 `rust/cutover.sh` 决定。
 
 
 ## 复现阶段 1

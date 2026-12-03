@@ -2,7 +2,7 @@
 //!
 //! Covers metainfo (unit `metainfo`), HTTP tracker announce (unit `bt-tracker`)
 //! and `url-list` web-seed downloads. Peer wire, DHT and MSE stay with the
-//! original per ADR-002; any case needing them returns `None` and falls back.
+//! original per ADR-002; any case needing them is declined.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -675,23 +675,25 @@ fn magnet_display_name(uri: &str) -> String {
     let raw = query
         .split('&')
         .find_map(|pair| pair.strip_prefix("dn="))
-        .unwrap_or("");
-    let mut name = String::with_capacity(raw.len());
-    let bytes = raw.as_bytes();
+        .unwrap_or("")
+        .as_bytes();
+    // Percent-decode into bytes first: slicing `&str` at `%XX` boundaries
+    // panics on multi-byte UTF-8, and pushing each byte as `char` mojibakes.
+    let hex = |byte: u8| (byte as char).to_digit(16).map(|value| value as u8);
+    let mut decoded = Vec::with_capacity(raw.len());
     let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let Ok(byte) = u8::from_str_radix(&raw[i + 1..i + 3], 16)
-        {
-            name.push(byte as char);
-            i += 3;
-            continue;
+    while i < raw.len() {
+        if raw[i] == b'%' && i + 2 < raw.len() {
+            if let (Some(high), Some(low)) = (hex(raw[i + 1]), hex(raw[i + 2])) {
+                decoded.push(high << 4 | low);
+                i += 3;
+                continue;
+            }
         }
-        name.push(bytes[i] as char);
+        decoded.push(raw[i]);
         i += 1;
     }
-    name
+    String::from_utf8_lossy(&decoded).into_owned()
 }
 
 /// A magnet URI without metadata has no pieces to store: aria2 opens its
@@ -753,6 +755,10 @@ pub fn try_run(args: &[OsString]) -> Option<ExitCode> {
     let opts = parse(args)?;
     if let Some(uri) = &opts.magnet {
         metainfo::magnet_info_hash(uri)?;
+        // The recorded magnet case always supplies --bt-stop-timeout. Without
+        // it there is no golden for the timeout readout, so decline instead
+        // of inventing that option's diagnostic.
+        opts.stop_timeout?;
         return Some(run_magnet(&opts));
     }
     let mut torrents = Vec::new();
@@ -981,6 +987,34 @@ mod tests {
             .map(OsString::from)
             .collect();
         assert_eq!(try_run(&args), Some(ExitCode::from(25)));
+    }
+
+    #[test]
+    fn magnet_display_name_decodes_percent_and_utf8() {
+        assert_eq!(
+            magnet_display_name(
+                "magnet:?xt=urn:btih:70F103F0B7FB98B2E9FEF928AD9BACA76586447D&dn=100%25%E5%AE%8C%E6%88%90"
+            ),
+            "100%完成"
+        );
+        assert_eq!(
+            magnet_display_name(
+                "magnet:?xt=urn:btih:70F103F0B7FB98B2E9FEF928AD9BACA76586447D&dn=中文.bin"
+            ),
+            "中文.bin"
+        );
+    }
+
+    #[test]
+    fn magnet_without_stop_timeout_is_out_of_scope() {
+        let args: Vec<OsString> = [
+            "--listen-port=0",
+            "magnet:?xt=urn:btih:70F103F0B7FB98B2E9FEF928AD9BACA76586447D&dn=single.bin",
+        ]
+        .iter()
+        .map(OsString::from)
+        .collect();
+        assert!(try_run(&args).is_none());
     }
 
     fn fixture_torrent_bad() -> &'static str {

@@ -19,7 +19,7 @@ pause(){ printf '完成后按 Enter 继续（Ctrl-C 退出）：'; read -r _; }
 
 step_preflight() {
   say "第 0 步（脚本代做）· 预检"
-  [ -x "$BIN" ] || { echo "未找到可执行文件: $BIN"; echo "先跑 rust-anything app lift 产出纯 Rust 二进制，或用第一个参数指定路径。"; exit 1; }
+  [ -x "$BIN" ] || { echo "未找到可执行文件: $BIN"; echo "先跑 cargo build --release --manifest-path rust/app/Cargo.toml 产出纯 Rust 二进制（手工 lift，见 ADR-004），或用第一个参数指定路径。"; exit 1; }
   echo "-- 二进制自检："; "$BIN" --version || { echo "--version 失败，中止。"; exit 1; }
   echo "-- 回放自检（需要 rust-anything）："
   echo "   rust-anything app replay <repo> --build $BIN"

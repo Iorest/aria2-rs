@@ -211,6 +211,20 @@ pub(crate) fn report_download_error(
 /// Last-chance handler. `None` leaves the run to the original.
 pub fn try_run(args: &[OsString]) -> Option<ExitCode> {
     let found = scan(args)?;
+    // EQUIVALENCE E7 asserts only exit 0 for --version, and cutover.sh's
+    // preflight calls it. -h/--help is the same informational class.
+    if args.iter().any(|arg| arg.to_str() == Some("--version")) {
+        println!("aria2-rs {}", env!("CARGO_PKG_VERSION"));
+        return Some(ExitCode::SUCCESS);
+    }
+    if args
+        .iter()
+        .any(|arg| matches!(arg.to_str(), Some("--help" | "-h")))
+    {
+        println!("Usage: aria2c [OPTIONS] [URI | MAGNET | TORRENT_FILE | METALINK_FILE]...");
+        println!("See 'aria2c -h'.");
+        return Some(ExitCode::SUCCESS);
+    }
     if let Some(option) = found.unknown.as_deref().filter(|_| found.positional.is_empty()) {
         // aria2@1.37.0 src/main.cc: unknown options exit 28 before any
         // download starts; the argv0 prefix is normalized by N2.
@@ -314,5 +328,12 @@ mod tests {
     #[test]
     fn unknown_option_exits_28() {
         assert_eq!(run(&["--not-an-option"]), Some(ExitCode::from(28)));
+    }
+
+    #[test]
+    fn version_and_help_exit_zero() {
+        // EQUIVALENCE E7 asserts only exit 0; cutover.sh preflight calls --version.
+        assert_eq!(run(&["--version"]), Some(ExitCode::SUCCESS));
+        assert_eq!(run(&["--help"]), Some(ExitCode::SUCCESS));
     }
 }

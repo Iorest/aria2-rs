@@ -108,12 +108,16 @@ fn parse(args: &[OsString]) -> Option<Options> {
                 let name = arg.split('=').next().unwrap_or(arg);
                 let val = arg.split_once('=').map(|(_, v)| v);
                 match name {
-                    "--allow-overwrite"
-                    | "--auto-file-renaming"
-                    | "--max-tries"
-                    | "--retry-wait"
-                    | "--input-file"
+                    "--allow-overwrite" | "--auto-file-renaming" | "--input-file"
                     | "--load-cookies" => {}
+                    "--max-tries" | "--retry-wait" => {
+                        // aria2 accepts both --name=value and --name value;
+                        // consume the separate form so it is not read as a URI.
+                        if val.is_none() {
+                            i += 1;
+                            args.get(i)?;
+                        }
+                    }
                     "--checksum" | "--dir" | "--ca-certificate" | "--ftp-user" | "--ftp-passwd"
                     | "--all-proxy" | "--no-proxy" => {
                         apply_value(&mut opts, name, val?)?;
@@ -314,7 +318,7 @@ struct Response {
     body: Vec<u8>,
 }
 /// HTTP/1.1 chunked transfer decoding (RFC 9112 §7.1). Returns `None` for a
-/// truncated or malformed body so the caller falls back to the original.
+/// truncated or malformed body so the caller declines the case.
 fn decode_chunked(body: &[u8]) -> Option<Vec<u8>> {
     let mut pos = 0;
     let mut out = Vec::new();
@@ -550,7 +554,7 @@ fn request(uri: &str, range: Option<(u64, u64)>, ca: Option<&str>) -> std::io::R
 
 /// One GET without Range, used by the Metalink unit for both the descriptor
 /// XML and each resource. `None` means "not our protocol or not reachable",
-/// so the front door can fall back to the original. `eof` flags a body that
+/// so the runner declines the case. `eof` flags a body that
 /// ended before the advertised Content-Length (aria2 errorCode=1).
 pub(crate) struct RawBytes {
     pub status: u16,
@@ -908,7 +912,7 @@ fn download(target: &Target, opts: &Options) -> Option<Result<(), String>> {
             return Some(Ok(()));
         }
         if response.status != 200 && response.status != 206 {
-            // CLI still falls back on unknown error kinds; RPC maps the
+            // CLI reports the error chain for unknown kinds; RPC maps the
             // HTTP status to an aria2 error code (src/error_code.h:49).
             return Some(Err(format!("http-{}", response.status)));
         }
@@ -1284,6 +1288,19 @@ mod tests {
         assert_eq!(opts.min_split, 1 << 20);
         assert_eq!(opts.dir, "downloads");
         assert_eq!(opts.uris.len(), 1);
+    }
+
+    #[test]
+    fn separate_value_options_do_not_become_uris() {
+        let opts = parse(&argv(&[
+            "--max-tries",
+            "1",
+            "--retry-wait",
+            "0",
+            "http://127.0.0.1:18080/1kib.bin",
+        ]))
+        .unwrap();
+        assert_eq!(opts.uris, vec!["http://127.0.0.1:18080/1kib.bin"]);
     }
 
     #[test]
