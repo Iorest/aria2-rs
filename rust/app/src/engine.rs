@@ -880,16 +880,19 @@ fn download(target: &Target, opts: &Options) -> Option<Result<(), String>> {
         file.write_all(&body).ok()?;
         return Some(Ok(()));
     }
+    let ca = opts.ca_cert.as_deref();
+    if opts.resume
+        && let Some(info) = control_progress(&target.path)
+    {
+        return resume_control(target, &info, ca, opts);
+    }
     let local = if opts.resume {
-        control_progress(&target.path).unwrap_or_else(|| {
-            std::fs::metadata(&target.path)
-                .map(|m| m.len())
-                .unwrap_or(0)
-        })
+        std::fs::metadata(&target.path)
+            .map(|m| m.len())
+            .unwrap_or(0)
     } else {
         0
     };
-    let ca = opts.ca_cert.as_deref();
     let segments = opts.max_conn.max(1).min(opts.split.max(1));
     // A single GET carries Content-Length itself; an extra HEAD connection
     // makes the loopback TLS fixture fail its second handshake.
@@ -1149,23 +1152,84 @@ fn partial_bitfield(completed: u64, piece_length: u64, num_pieces: u64) -> Strin
     bits.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// Completed byte count from aria2's .aria2 control file (E12). A truncated
-/// download is preallocated to full size, so only the bitfield says how many
-/// pieces are actually stored.
-fn completed_from_control(bytes: &[u8]) -> Option<u64> {
+/// Missing byte ranges from aria2's .aria2 control file (E12). A truncated
+/// download is preallocated to full size and pieces may be stored out of
+/// order (multi-connection runs), so file length cannot say what is left.
+#[derive(Debug)]
+struct ControlInfo {
+    missing: Vec<(u64, u64)>,
+}
+
+fn control_info(bytes: &[u8]) -> Option<ControlInfo> {
     if bytes.len() < 34 || bytes[0..2] != [0x00, 0x01] {
         return None;
     }
     let piece_length = u32::from_be_bytes(bytes[10..14].try_into().ok()?) as u64;
+    if piece_length == 0 {
+        return None;
+    }
     let total = u64::from_be_bytes(bytes[14..22].try_into().ok()?);
     let bitfield_len = u32::from_be_bytes(bytes[30..34].try_into().ok()?) as usize;
     let bitfield = bytes.get(34..34 + bitfield_len)?;
-    let pieces: u64 = bitfield.iter().map(|byte| u64::from(byte.count_ones())).sum();
-    Some(pieces.saturating_mul(piece_length).min(total))
+    let pieces = total.div_ceil(piece_length);
+    let mut missing = Vec::new();
+    let mut open: Option<(u64, u64)> = None;
+    for index in 0..pieces {
+        let stored = bitfield
+            .get(index as usize / 8)
+            .is_some_and(|byte| byte & (0x80 >> (index % 8)) != 0);
+        let start = index * piece_length;
+        let end = ((index + 1) * piece_length - 1).min(total - 1);
+        if stored {
+            if let Some(range) = open.take() {
+                missing.push(range);
+            }
+        } else if let Some((_, last)) = open.as_mut() {
+            *last = end;
+        } else {
+            open = Some((start, end));
+        }
+    }
+    if let Some(range) = open {
+        missing.push(range);
+    }
+    Some(ControlInfo { missing })
 }
 
-fn control_progress(path: &str) -> Option<u64> {
-    completed_from_control(&std::fs::read(format!("{path}.aria2")).ok()?)
+fn control_progress(path: &str) -> Option<ControlInfo> {
+    control_info(&std::fs::read(format!("{path}.aria2")).ok()?)
+}
+
+/// Fill every missing piece range from the control file, writing at its byte
+/// offset instead of appending to the preallocated file.
+fn resume_control(target: &Target, info: &ControlInfo, ca: Option<&str>, opts: &Options) -> Option<Result<(), String>> {
+    if info.missing.is_empty() {
+        return Some(Err("already-complete".to_owned()));
+    }
+    let mut file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&target.path)
+        .ok()?;
+    for (start, end) in &info.missing {
+        if stopped(opts) {
+            return Some(Err("cancelled".to_owned()));
+        }
+        let response = request(&target.uri, Some((*start, *end)), ca).ok()?;
+        if response.status == 200 {
+            // A server that ignores Range answered the whole representation.
+            file.set_len(0).ok()?;
+            file.seek(SeekFrom::Start(0)).ok()?;
+        } else if response.status == 206 && response.body.len() as u64 == end - start + 1 {
+            file.seek(SeekFrom::Start(*start)).ok()?;
+        } else {
+            return None;
+        }
+        if file.write_all(&response.body).is_err() {
+            return Some(Err("io".to_owned()));
+        }
+    }
+    Some(Ok(()))
 }
 
 /// Total length and piece length from the control file aria2 leaves beside a
@@ -1558,6 +1622,22 @@ fn already_complete_notice_is_reported_with_the_table_gid() {
         bytes[14..22].copy_from_slice(&(21u64 << 20).to_be_bytes());
         bytes[30..34].copy_from_slice(&3u32.to_be_bytes());
         bytes[34..37].copy_from_slice(&[0xc0, 0, 0]);
-        assert_eq!(completed_from_control(&bytes), Some(2 << 20));
+        let info = control_info(&bytes).expect("control parsed");
+        assert_eq!(info.missing, vec![(2 << 20, (21 << 20) - 1)]);
+    }
+
+    #[test]
+    fn control_bitfield_holes_are_listed_as_missing_ranges() {
+        let mut bytes = vec![0u8; 41];
+        bytes[0..2].copy_from_slice(&[0, 1]);
+        bytes[10..14].copy_from_slice(&(1u32 << 20).to_be_bytes());
+        bytes[14..22].copy_from_slice(&(21u64 << 20).to_be_bytes());
+        bytes[30..34].copy_from_slice(&3u32.to_be_bytes());
+        bytes[34..37].copy_from_slice(&[0xa0, 0, 0]); // pieces 0 and 2, hole at 1
+        let info = control_info(&bytes).expect("control parsed");
+        assert_eq!(
+            info.missing,
+            vec![(1 << 20, (2 << 20) - 1), (3 << 20, (21 << 20) - 1)]
+        );
     }
 }

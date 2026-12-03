@@ -91,4 +91,4 @@ step_install
 step_smoke
 step_switch_refs
 step_retire
-say "结束。原版在任何未确认删除前都保留在 $BACKUP（第 1 步）。"
+say "结束。原版在任何未确认删除前都保留在 \"$BACKUP\"（第 1 步）。"

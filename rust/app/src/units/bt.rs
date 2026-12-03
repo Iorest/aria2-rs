@@ -492,8 +492,7 @@ fn download(torrent: &Torrent, opts: &Options) -> Option<Completed> {
                     let start_at = (start.max(*from) - *from) as usize;
                     let end_at = (end.min(*to) - *from) as usize;
                     let Some(part) = bytes.get(start_at..end_at) else {
-                        // A short or truncated web-seed body cannot satisfy the
-                        // metainfo length: fall back instead of panicking.
+                        // metainfo length: decline instead of panicking.
                         return None;
                     };
                     payload.extend_from_slice(part);
@@ -683,12 +682,13 @@ fn magnet_display_name(uri: &str) -> String {
     let mut decoded = Vec::with_capacity(raw.len());
     let mut i = 0;
     while i < raw.len() {
-        if raw[i] == b'%' && i + 2 < raw.len() {
-            if let (Some(high), Some(low)) = (hex(raw[i + 1]), hex(raw[i + 2])) {
-                decoded.push(high << 4 | low);
-                i += 3;
-                continue;
-            }
+        if raw[i] == b'%'
+            && i + 2 < raw.len()
+            && let (Some(high), Some(low)) = (hex(raw[i + 1]), hex(raw[i + 2]))
+        {
+            decoded.push(high << 4 | low);
+            i += 3;
+            continue;
         }
         decoded.push(raw[i]);
         i += 1;
@@ -959,7 +959,7 @@ mod tests {
         let result = download(&torrent, &opts);
         server.join().unwrap();
         std::fs::remove_dir_all(&dir).ok();
-        assert!(result.is_none(), "a short web-seed body must fall back to original");
+        assert!(result.is_none(), "a short web-seed body must be declined");
     }
 
     #[test]

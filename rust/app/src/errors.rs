@@ -94,6 +94,8 @@ fn value_option(name: &str) -> bool {
             | "--log"
             | "--max-download-limit"
             | "--max-overall-download-limit"
+            | "--max-tries"
+            | "--retry-wait"
     )
 }
 

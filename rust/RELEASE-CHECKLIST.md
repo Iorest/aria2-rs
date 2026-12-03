@@ -25,5 +25,6 @@
 - `cargo clippy -- -D warnings` 尚有 18 条**先于本任务存在**的告警（rpc.rs、metainfo.rs、tracker.rs、ftp.rs 等）；本次新增代码引入的告警已清零，未据此改无关文件。CI 未把 clippy 设为硬门。
 - E6（`--stderr=true`）与 E19（`--log`）不在录制集内，lift 后由 `errors::unsupported()` 以 exit 1 拒绝；这属于等价范围的收缩，需 owner 按 `docs/EQUIVALENCE.md` §7 确认后才可扩展，不能让契约表继续默示等价。
 - E7 的 `--version` 与 `-h/--help` 已在 `errors::try_run` 实现（exit 0），`rust/cutover.sh` 预检可用；MT 带宽上限的延时计算由 `rate_delay` 单测钉住。
-- 验收打回的 B2 已修：原版中断下载的 `.aria2` 控制文件 bitfield 给出真实完成长度（`completed_from_control`），`-c` 按该偏移续传，不再把预分配的整文件误判完成；单测 `control_bitfield_drives_resume_offset` 钉住，原版 21 MiB 中断样本的 Rust 续传产物 sha 与夹具一致。
+- 复审 B2 续修：`ControlInfo` 从 `.aria2` bitfield 解析所有缺失片区间（可非连续），逐区间 Range 请求并按偏移写回；合成 `0xA0`（片 0/2 已存、片 1 有洞）续传产物 sha 与夹具一致，单测 `control_bitfield_holes_are_listed_as_missing_ranges` 钉住。
 - BT 回放必须使用 `test-env/replay-bt.sh`（或等价地补齐录制 run line 的 `--enable-dht=false`）：`bt-09-udp-tracker` 的 golden 是 DHT 关闭时的 `udp is not supported yet.`；直接以裸二进制 `--build` 会漏掉该公共参数，原版同样 0/1，属夹具用法问题而非行为差异。CI 已使用包装脚本。
+- FTP `-c` 续传仍以文件长度推断进度，未做 bitfield 读侧修复（录制集无对应 golden）；该路径记入边界，不宣称预分配文件的 FTP 续传等价。

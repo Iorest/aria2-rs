@@ -60,3 +60,4 @@
 - 边界：录制外 invocation 由 `errors::unsupported()` 固定诊断 + exit 1 拒绝；`bt-peer`/`bt-dht`/`bt-mse`/`disk` 仍 open。原版 aria2 与 `env/` 保留作回放参考，退役/发布/改许可证未执行（不可回退，须 owner）。
 - 下一会话：先读 `rust/MAP.md` §3.3 的阶段 7 行、`rust/DECISIONS.md` ADR-004、`docs/PERF.md` 与本文件；若要扩录制范围，先补用例与 ADR，再改 `errors::try_run`。
 - 验收打回修复（2026-12-03 下午）：B2 控制文件读侧损坏已修——`engine.rs` 用 `.aria2` bitfield 计算完成字节并据此 seek 续传，`cargo test` 92 passed，21 MiB 中断续传产物 sha 与夹具一致；B1（BT 12/13）是验收用了裸 release 二进制缺少 `--enable-dht=false` 的夹具问题，包装脚本/CI 下 13/13，原版同裸调用亦 0/1。下一会话回放 BT 时务必用 `test-env/replay-bt.sh`。
+- 明镜二轮复审续修（2026-12-03 晚）：`engine.rs` 的 `.aria2` bitfield 解析改为缺失区间列表，`resume_control` 逐区间补请求并写回偏移，覆盖 `-x4` 中断后非连续完成片；93 测试通过，五通道 291/291、fallback=0。FTP `-c` 的 bitfield 读侧仍未实现，已记入 checklist 边界。
