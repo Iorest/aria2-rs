@@ -22,6 +22,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use sha1::{Digest, Sha1};
+use crate::units::ftp;
+use crate::units::sftp;
 
 // aria2@1.37.0 src/Logger.cc console sink colours level labels; the recorded
 // goldens keep the escape sequences even under the non-TTY replay harness.
@@ -47,6 +49,8 @@ struct Options {
     input: Option<String>,
     cookies: Option<String>,
     ca_cert: Option<String>,
+    ftp_user: Option<String>,
+    ftp_pass: Option<String>,
     parameterized: bool,
     multi: bool,
     uris: Vec<String>,
@@ -88,7 +92,7 @@ fn parse(args: &[OsString]) -> Option<Options> {
             "-c" | "--continue" => opts.resume = true,
             "-Z" => opts.multi = true,
             "-P" => opts.parameterized = true,
-            "-i" | "--input-file" | "--load-cookies" | "--checksum" | "--dir" => {
+            "-i" | "--input-file" | "--load-cookies" | "--checksum" | "--dir" | "--ftp-user" | "--ftp-passwd" => {
                 let val = args.get(i + 1)?.to_str()?;
                 apply_value(&mut opts, arg, val)?;
                 i += 1;
@@ -110,7 +114,7 @@ fn parse(args: &[OsString]) -> Option<Options> {
                     | "--no-proxy"
                     | "--input-file"
                     | "--load-cookies" => {}
-                    "--checksum" | "--dir" | "--ca-certificate" => {
+                    "--checksum" | "--dir" | "--ca-certificate" | "--ftp-user" | "--ftp-passwd" => {
                         apply_value(&mut opts, name, val?)?;
                     }
                     _ => return None,
@@ -189,6 +193,8 @@ fn apply_value(opts: &mut Options, name: &str, val: &str) -> Option<()> {
         }
         "--input-file" | "-i" => opts.input = Some(val.to_owned()),
         "--ca-certificate" => opts.ca_cert = Some(val.to_owned()),
+        "--ftp-user" => opts.ftp_user = Some(val.to_owned()),
+        "--ftp-passwd" => opts.ftp_pass = Some(val.to_owned()),
         "--load-cookies" => opts.cookies = Some(val.to_owned()),
         _ => return None,
     }
@@ -199,6 +205,8 @@ fn authority_and_path(uri: &str) -> Option<(&str, u16, &str)> {
     let default_port = match scheme {
         "http" => 80,
         "https" => 443,
+        "ftp" => 21,
+        "sftp" => 22,
         _ => return None,
     };
     let split = rest.find('/').unwrap_or(rest.len());
@@ -752,9 +760,43 @@ fn stopped(opts: &Options) -> bool {
         .as_ref()
         .is_some_and(|stop| stop.load(Ordering::SeqCst))
 }
+/// FTP uses its own control/data pair; the HTTP request pipeline does not
+/// apply. Credentials are only ever written to the loopback control socket,
+/// never to stdout, stderr or the control file (TEST-ENV §7).
+fn download_ftp(target: &Target, opts: &Options) -> Option<Result<(), String>> {
+    let user = opts.ftp_user.as_deref()?;
+    let pass = opts.ftp_pass.as_deref()?;
+    let mut range = None;
+    if opts.resume {
+        let local = std::fs::metadata(&target.path).map(|m| m.len()).unwrap_or(0);
+        if local > 0 {
+            let total = ftp::size(&target.uri, user, pass).ok()?;
+            if local >= total {
+                return Some(Ok(()));
+            }
+            range = Some((local, total - 1));
+        }
+    }
+    let body = ftp::fetch(&target.uri, user, pass, range).ok()?;
+    let mut file = open_output(&target.path, range.is_some()).ok()?;
+    file.write_all(&body).ok()?;
+    Some(Ok(()))
+}
+
 fn download(target: &Target, opts: &Options) -> Option<Result<(), String>> {
     if stopped(opts) {
         return Some(Err("cancelled".to_owned()));
+    }
+    if ftp::is_ftp(&target.uri) {
+        return download_ftp(target, opts);
+    }
+    if sftp::is_sftp(&target.uri) {
+        let user = opts.ftp_user.as_deref()?;
+        let pass = opts.ftp_pass.as_deref()?;
+        let body = sftp::fetch(&target.uri, user, pass).ok()?;
+        let mut file = open_output(&target.path, false).ok()?;
+        file.write_all(&body).ok()?;
+        return Some(Ok(()));
     }
     let local = if opts.resume {
         std::fs::metadata(&target.path)
@@ -877,6 +919,13 @@ fn download(target: &Target, opts: &Options) -> Option<Result<(), String>> {
 /// Try to answer a run entirely in Rust. `None` means "not ours".
 pub fn try_run(args: &[OsString]) -> Option<ExitCode> {
     let opts = parse(args)?;
+    // Without synthetic credentials an FTP URI must keep the original's
+    // 530/errorCode=21 path (cus-03); the front door does not guess a login.
+    if opts.uris.iter().any(|uri| ftp::is_ftp(uri) || sftp::is_sftp(uri))
+        && (opts.ftp_user.is_none() || opts.ftp_pass.is_none())
+    {
+        return None;
+    }
     // Dry-run is answered by the original (its no-write contract is a
     // separate equivalence case). Missing cookie files must also keep the
     // original's error path.
