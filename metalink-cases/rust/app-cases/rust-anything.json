@@ -23,6 +23,11 @@
     "speed": "\\s+(?:n/a|[0-9]+(?:\\.[0-9]+)?[KMGTP]?i?B/s)",
     "src-line": "\\d+\\]"
   },
+  "unordered": {
+    "ml-14-two-metalinks-j2": [
+      "stdout"
+    ]
+  },
   "timeout_secs": 120,
   "fresh": [
     "test-env/fixtures",
