@@ -2,8 +2,8 @@
 
 Accepts the approved synthetic constants from test-env/ports.env only, serves
 the deterministic `fixtures/ftp` tree read-only, and never touches a real
-user's SSH configuration or credentials. Keys are generated into the gitignored
-`certs/` directory by setup.sh.
+user's SSH configuration or credentials. The host key is generated into the
+gitignored `run/` directory by setup.sh, outside the replay `--fresh` snapshot.
 """
 
 import os
@@ -14,6 +14,7 @@ import paramiko
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 HOST_KEY = os.path.join(ROOT, "run", "ssh_host_key")
+FIXTURES = os.path.join(ROOT, "fixtures", "ftp")
 PORT = int(os.environ.get("SFTP_PORT", "1823"))
 USER = os.environ.get("FTP_USER", "aria2test")
 PASS = os.environ.get("FTP_PASS", "test-only")
@@ -95,7 +96,7 @@ class Server(paramiko.ServerInterface):
 
 
 def main():
-    key = paramiko.RSAKey.from_private_key_file(HOST_KEY)
+    key = paramiko.Ed25519Key.from_private_key_file(HOST_KEY)
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind(("127.0.0.1", PORT))
