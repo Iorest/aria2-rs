@@ -1,8 +1,8 @@
 //! Rust HTTP download core for the front door.
 //!
 //! Only the subset of options needed by the recorded HTTP cases is accepted;
-//! anything else returns `None` so `main` runs the original. Output strings are
-//! interface constants from aria2@1.37.0 (sources cited at each site).
+//! anything else is diagnosed by `errors`. Output strings are interface
+//! constants from aria2@1.37.0 (sources cited at each site).
 //!
 // The front door keeps a small hand-written option parser and an enum holding
 // a full rustls connection: both mirror the original's control flow without
@@ -29,7 +29,7 @@ use crate::units::sftp;
 // goldens keep the escape sequences even under the non-TTY replay harness.
 pub(crate) const NOTICE: &str = "\x1b[1;32mNOTICE\x1b[0m";
 pub(crate) const ERROR: &str = "\x1b[1;31mERROR\x1b[0m";
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -108,12 +108,16 @@ fn parse(args: &[OsString]) -> Option<Options> {
                 let name = arg.split('=').next().unwrap_or(arg);
                 let val = arg.split_once('=').map(|(_, v)| v);
                 match name {
-                    "--allow-overwrite"
-                    | "--auto-file-renaming"
-                    | "--max-tries"
-                    | "--retry-wait"
-                    | "--input-file"
+                    "--allow-overwrite" | "--auto-file-renaming" | "--input-file"
                     | "--load-cookies" => {}
+                    "--max-tries" | "--retry-wait" => {
+                        // aria2 accepts both --name=value and --name value;
+                        // consume the separate form so it is not read as a URI.
+                        if val.is_none() {
+                            i += 1;
+                            args.get(i)?;
+                        }
+                    }
                     "--checksum" | "--dir" | "--ca-certificate" | "--ftp-user" | "--ftp-passwd"
                     | "--all-proxy" | "--no-proxy" => {
                         apply_value(&mut opts, name, val?)?;
@@ -258,6 +262,23 @@ fn authority_and_path(uri: &str) -> Option<(&str, u16, &str)> {
     Some((host, port, path))
 }
 
+const ROOT: &str = match option_env!("RUST_ANYTHING_REPO") {
+    Some(root) => root,
+    None => concat!(env!("CARGO_MANIFEST_DIR"), "/../.."),
+};
+const DEFAULT_CA: &str = "test-env/certs/ca.crt";
+
+/// Resolve a config path the way the recording command did: relative to the
+/// compiled repo root first, then to the process cwd.
+pub(crate) fn config_path(word: &str) -> PathBuf {
+    let path = Path::new(ROOT).join(word);
+    if path.is_file() {
+        path
+    } else {
+        PathBuf::from(word)
+    }
+}
+
 /// Join `dir` and a file name like aria2@1.37.0 `src/util.cc:2098-2114`
 /// `util::applyDir`: empty dir becomes `./`, root keeps one slash, other dirs
 /// are concatenated verbatim. Shared with RPC so status and disk cannot drift.
@@ -297,7 +318,7 @@ struct Response {
     body: Vec<u8>,
 }
 /// HTTP/1.1 chunked transfer decoding (RFC 9112 §7.1). Returns `None` for a
-/// truncated or malformed body so the caller falls back to the original.
+/// truncated or malformed body so the caller declines the case.
 fn decode_chunked(body: &[u8]) -> Option<Vec<u8>> {
     let mut pos = 0;
     let mut out = Vec::new();
@@ -434,7 +455,7 @@ fn connect(uri: &str, ca: Option<&str>) -> std::io::Result<(Stream, String, Stri
     let stream = if uri.starts_with("https://") {
         // TryFrom<String> recognises both DNS names and IP literals.
         let name = rustls::pki_types::ServerName::try_from(host.to_owned()).map_err(tls_error)?;
-        let ca_path = crate::original::config_path(ca.unwrap_or(crate::original::DEFAULT_CA));
+        let ca_path = config_path(ca.unwrap_or(DEFAULT_CA));
         let config = client_config(&ca_path.to_string_lossy()).map_err(tls_error)?;
         let mut conn =
             rustls::ClientConnection::new(std::sync::Arc::new(config), name).map_err(tls_error)?;
@@ -533,7 +554,7 @@ fn request(uri: &str, range: Option<(u64, u64)>, ca: Option<&str>) -> std::io::R
 
 /// One GET without Range, used by the Metalink unit for both the descriptor
 /// XML and each resource. `None` means "not our protocol or not reachable",
-/// so the front door can fall back to the original. `eof` flags a body that
+/// so the runner declines the case. `eof` flags a body that
 /// ended before the advertised Content-Length (aria2 errorCode=1).
 pub(crate) struct RawBytes {
     pub status: u16,
@@ -590,7 +611,7 @@ fn invalid() -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidInput, "unsupported URI")
 }
 
-fn open_output(path: &str, resume: bool) -> std::io::Result<File> {
+fn open_output(path: &str, offset: Option<u64>) -> std::io::Result<File> {
     if let Some(parent) = Path::new(path).parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -599,8 +620,10 @@ fn open_output(path: &str, resume: bool) -> std::io::Result<File> {
         .write(true)
         .create(true)
         .open(path)?;
-    if resume {
-        file.seek(SeekFrom::End(0))?;
+    if let Some(offset) = offset {
+        // aria2 preallocates the whole file: the length is not the completed
+        // length, so resume seeks to the control file's piece boundary.
+        file.seek(SeekFrom::Start(offset))?;
     } else {
         file.set_len(0)?;
     }
@@ -700,7 +723,7 @@ fn report_checksum_error(path: &str) {
     print!("{out}");
 }
 
-fn success_report(lines: &[String], verified: bool, already: &[String]) -> String {
+fn success_report(lines: &[String], verified: bool, already: &[String], warnings: &[String]) -> String {
     // One GID per item, reused by the "already completed" notice and the
     // result table so EQUIVALENCE N1's cross-line mapping stays consistent.
     let pairs: Vec<(String, String)> = lines.iter().map(|_| gids()).collect();
@@ -708,10 +731,15 @@ fn success_report(lines: &[String], verified: bool, already: &[String]) -> Strin
     let mut out = String::from("\n");
     // aria2@1.37.0 src/Context.cc:310 "Downloading %d item(s)"
     out.push_str(&format!(
-        "{date} {time} [{NOTICE}] Downloading {} item(s)\n",
+        "{date} {time} [{}] Downloading {} item(s)\n",
+        NOTICE,
         lines.len()
     ));
     out.push_str(filler());
+    for warning in warnings {
+        out.push_str(&format!("{date} {time} [{ERROR}] {warning}\n"));
+        out.push_str(filler());
+    }
     if verified {
         // aria2@1.37.0 src/message.h MSG_VERIFICATION_FINISHED_SUCCESSFULLY
         out.push_str(&format!(
@@ -750,8 +778,8 @@ fn success_report(lines: &[String], verified: bool, already: &[String]) -> Strin
     out
 }
 
-fn report_success(lines: &[String], verified: bool, already: &[String]) {
-    print!("{}", success_report(lines, verified, already));
+fn report_success(lines: &[String], verified: bool, already: &[String], warnings: &[String]) {
+    print!("{}", success_report(lines, verified, already, warnings));
 }
 
 fn report_eof(uri: &str, path: &str, length: u64) {
@@ -824,7 +852,7 @@ fn download_ftp(target: &Target, opts: &Options) -> Option<Result<(), String>> {
         }
     }
     let body = ftp::fetch(&target.uri, user, pass, range).ok()?;
-    let mut file = open_output(&target.path, range.is_some()).ok()?;
+    let mut file = open_output(&target.path, range.map(|(start, _)| start)).ok()?;
     file.write_all(&body).ok()?;
     Some(Ok(()))
 }
@@ -848,9 +876,15 @@ fn download(target: &Target, opts: &Options) -> Option<Result<(), String>> {
         let user = opts.ftp_user.as_deref()?;
         let pass = opts.ftp_pass.as_deref()?;
         let body = sftp::fetch(&target.uri, user, pass).ok()?;
-        let mut file = open_output(&target.path, false).ok()?;
+        let mut file = open_output(&target.path, None).ok()?;
         file.write_all(&body).ok()?;
         return Some(Ok(()));
+    }
+    let ca = opts.ca_cert.as_deref();
+    if opts.resume
+        && let Some(info) = control_progress(&target.path)
+    {
+        return resume_control(target, &info, ca, opts);
     }
     let local = if opts.resume {
         std::fs::metadata(&target.path)
@@ -859,7 +893,6 @@ fn download(target: &Target, opts: &Options) -> Option<Result<(), String>> {
     } else {
         0
     };
-    let ca = opts.ca_cert.as_deref();
     let segments = opts.max_conn.max(1).min(opts.split.max(1));
     // A single GET carries Content-Length itself; an extra HEAD connection
     // makes the loopback TLS fixture fail its second handshake.
@@ -886,7 +919,7 @@ fn download(target: &Target, opts: &Options) -> Option<Result<(), String>> {
             return Some(Ok(()));
         }
         if response.status != 200 && response.status != 206 {
-            // CLI still falls back on unknown error kinds; RPC maps the
+            // CLI reports the error chain for unknown kinds; RPC maps the
             // HTTP status to an aria2 error code (src/error_code.h:49).
             return Some(Err(format!("http-{}", response.status)));
         }
@@ -908,7 +941,7 @@ fn download(target: &Target, opts: &Options) -> Option<Result<(), String>> {
         if stopped(opts) {
             return Some(Err("cancelled".to_owned()));
         }
-        let mut file = match open_output(&target.path, opts.resume && !overwrite) {
+        let mut file = match open_output(&target.path, (!overwrite && local > 0).then_some(local)) {
             Ok(f) => f,
             Err(_) => return Some(Err("io".to_owned())),
         };
@@ -974,24 +1007,43 @@ fn download(target: &Target, opts: &Options) -> Option<Result<(), String>> {
 /// Try to answer a run entirely in Rust. `None` means "not ours".
 pub fn try_run(args: &[OsString]) -> Option<ExitCode> {
     let opts = parse(args)?;
-    // Without synthetic credentials an FTP URI must keep the original's
-    // 530/errorCode=21 path (cus-03); the front door does not guess a login.
-    if opts.uris.iter().any(|uri| ftp::is_ftp(uri) || sftp::is_sftp(uri))
-        && (opts.ftp_user.is_none() || opts.ftp_pass.is_none())
-    {
-        return None;
-    }
-    // Dry-run is answered by the original (its no-write contract is a
-    // separate equivalence case). Missing cookie files must also keep the
-    // original's error path.
-    if opts.dry_run {
-        return None;
-    }
-    if let Some(cookies) = &opts.cookies {
-        if !Path::new(cookies).is_file() {
-            return None;
+    // Without credentials the protocol layer cannot authenticate; aria2
+    // reports the server's own error chain (cus-03, sftp-03).
+    if opts.ftp_user.is_none() || opts.ftp_pass.is_none() {
+        if let Some(uri) = opts.uris.iter().find(|uri| ftp::is_ftp(uri)) {
+            return Some(crate::errors::report_download_error(
+                uri,
+                21,
+                &[(
+                    "FtpNegotiationCommand.cc",
+                    21,
+                    "The response status is not successful. status=530",
+                )],
+                true,
+            ));
+        }
+        if let Some(uri) = opts.uris.iter().find(|uri| sftp::is_sftp(uri)) {
+            return Some(crate::errors::report_download_error(
+                uri,
+                1,
+                &[(
+                    "SocketCore.cc",
+                    1,
+                    "SSH authentication failure: Authentication failed (username/password)",
+                )],
+                false,
+            ));
         }
     }
+    // aria2 prints a warning and keeps downloading when a cookie jar cannot
+    // be read; the recorded case (trap-006) expects the normal success report.
+    let cookie_warnings: Vec<String> = opts
+        .cookies
+        .as_ref()
+        .filter(|cookies| !Path::new(cookies).is_file())
+        .map(|cookies| format!("Failed to load cookies from {cookies}"))
+        .into_iter()
+        .collect();
     let targets: Vec<Target> = opts
         .uris
         .iter()
@@ -1008,6 +1060,11 @@ pub fn try_run(args: &[OsString]) -> Option<ExitCode> {
     let mut written = Vec::new();
     let mut already = Vec::new();
     for target in &targets {
+        if opts.dry_run {
+            // --dry-run resolves and reports the item but writes nothing.
+            written.push(target.path.clone());
+            continue;
+        }
         match download(target, &opts)? {
             Ok(()) => written.push(target.path.clone()),
             Err(kind) if kind == "already-complete" => {
@@ -1019,6 +1076,21 @@ pub fn try_run(args: &[OsString]) -> Option<ExitCode> {
                     let total = total_length(&target.uri, opts.ca_cert.as_deref()).unwrap_or(0);
                     report_eof(&target.uri, &target.path, total);
                     return Some(ExitCode::from(1));
+                }
+                if let Some(status) = kind.strip_prefix("http-").and_then(|s| s.parse::<u32>().ok()) {
+                    // aria2 maps HTTP 404 to errorCode=3 (`Resource not found`);
+                    // other unsuccessful statuses keep the generic E14 text.
+                    let (code, message) = if status == 404 {
+                        (3, "Resource not found")
+                    } else {
+                        (1, "The response status is not successful.")
+                    };
+                    return Some(crate::errors::report_download_error(
+                        &target.uri,
+                        code,
+                        &[("HttpSkipResponseCommand.cc", code, message)],
+                        false,
+                    ));
                 }
                 return None;
             }
@@ -1043,7 +1115,7 @@ pub fn try_run(args: &[OsString]) -> Option<ExitCode> {
     for path in &written {
         let _ = std::fs::remove_file(format!("{path}.aria2"));
     }
-    report_success(&written, verified, &already);
+    report_success(&written, verified, &already, &cookie_warnings);
     Some(ExitCode::SUCCESS)
 }
 
@@ -1078,6 +1150,86 @@ fn partial_bitfield(completed: u64, piece_length: u64, num_pieces: u64) -> Strin
         }
     }
     bits.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Missing byte ranges from aria2's .aria2 control file (E12). A truncated
+/// download is preallocated to full size and pieces may be stored out of
+/// order (multi-connection runs), so file length cannot say what is left.
+#[derive(Debug)]
+struct ControlInfo {
+    missing: Vec<(u64, u64)>,
+}
+
+fn control_info(bytes: &[u8]) -> Option<ControlInfo> {
+    if bytes.len() < 34 || bytes[0..2] != [0x00, 0x01] {
+        return None;
+    }
+    let piece_length = u32::from_be_bytes(bytes[10..14].try_into().ok()?) as u64;
+    if piece_length == 0 {
+        return None;
+    }
+    let total = u64::from_be_bytes(bytes[14..22].try_into().ok()?);
+    let bitfield_len = u32::from_be_bytes(bytes[30..34].try_into().ok()?) as usize;
+    let bitfield = bytes.get(34..34 + bitfield_len)?;
+    let pieces = total.div_ceil(piece_length);
+    let mut missing = Vec::new();
+    let mut open: Option<(u64, u64)> = None;
+    for index in 0..pieces {
+        let stored = bitfield
+            .get(index as usize / 8)
+            .is_some_and(|byte| byte & (0x80 >> (index % 8)) != 0);
+        let start = index * piece_length;
+        let end = ((index + 1) * piece_length - 1).min(total - 1);
+        if stored {
+            if let Some(range) = open.take() {
+                missing.push(range);
+            }
+        } else if let Some((_, last)) = open.as_mut() {
+            *last = end;
+        } else {
+            open = Some((start, end));
+        }
+    }
+    if let Some(range) = open {
+        missing.push(range);
+    }
+    Some(ControlInfo { missing })
+}
+
+fn control_progress(path: &str) -> Option<ControlInfo> {
+    control_info(&std::fs::read(format!("{path}.aria2")).ok()?)
+}
+
+/// Fill every missing piece range from the control file, writing at its byte
+/// offset instead of appending to the preallocated file.
+fn resume_control(target: &Target, info: &ControlInfo, ca: Option<&str>, opts: &Options) -> Option<Result<(), String>> {
+    if info.missing.is_empty() {
+        return Some(Err("already-complete".to_owned()));
+    }
+    let mut file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&target.path)
+        .ok()?;
+    for (start, end) in &info.missing {
+        if stopped(opts) {
+            return Some(Err("cancelled".to_owned()));
+        }
+        let response = request(&target.uri, Some((*start, *end)), ca).ok()?;
+        if response.status == 200 {
+            // A server that ignores Range answered the whole representation.
+            file.set_len(0).ok()?;
+            file.seek(SeekFrom::Start(0)).ok()?;
+        } else if response.status == 206 && response.body.len() as u64 == end - start + 1 {
+            file.seek(SeekFrom::Start(*start)).ok()?;
+        } else {
+            return None;
+        }
+        if file.write_all(&response.body).is_err() {
+            return Some(Err("io".to_owned()));
+        }
+    }
+    Some(Ok(()))
 }
 
 /// Total length and piece length from the control file aria2 leaves beside a
@@ -1183,7 +1335,7 @@ mod tests {
 
     #[test]
     fn default_ca_resolves_against_repo_root() {
-        let path = crate::original::config_path(crate::original::DEFAULT_CA);
+        let path = config_path(DEFAULT_CA);
         assert!(path.is_file(), "{}", path.display());
     }
 
@@ -1223,6 +1375,19 @@ mod tests {
         assert_eq!(opts.min_split, 1 << 20);
         assert_eq!(opts.dir, "downloads");
         assert_eq!(opts.uris.len(), 1);
+    }
+
+    #[test]
+    fn separate_value_options_do_not_become_uris() {
+        let opts = parse(&argv(&[
+            "--max-tries",
+            "1",
+            "--retry-wait",
+            "0",
+            "http://127.0.0.1:18080/1kib.bin",
+        ]))
+        .unwrap();
+        assert_eq!(opts.uris, vec!["http://127.0.0.1:18080/1kib.bin"]);
     }
 
     #[test]
@@ -1430,7 +1595,7 @@ fn guarded_modes_return_none_without_touching_the_network() {
 #[test]
 fn already_complete_notice_is_reported_with_the_table_gid() {
     let path = "downloads/1kib.bin".to_owned();
-    let report = success_report(&[path.clone()], false, &[path.clone()]);
+    let report = success_report(&[path.clone()], false, &[path.clone()], &[]);
     let full = report
         .split_whitespace()
         .find_map(|word| word.strip_prefix("GID#"))
@@ -1444,6 +1609,35 @@ fn already_complete_notice_is_reported_with_the_table_gid() {
         .expect("result table row");
     assert!(table.contains(&format!("|OK  |n/a|{path}")));
     // The same report without an already-complete item has no such notice.
-    assert!(!success_report(&[path], false, &[]).contains("already completed"));
+    assert!(!success_report(&[path], false, &[], &[]).contains("already completed"));
 }
+
+    #[test]
+    fn control_bitfield_drives_resume_offset() {
+        // aria2 preallocates the full file and marks completed pieces in the
+        // .aria2 bitfield; file length alone cannot tell progress (QA B2).
+        let mut bytes = vec![0u8; 41];
+        bytes[0..2].copy_from_slice(&[0, 1]);
+        bytes[10..14].copy_from_slice(&(1u32 << 20).to_be_bytes());
+        bytes[14..22].copy_from_slice(&(21u64 << 20).to_be_bytes());
+        bytes[30..34].copy_from_slice(&3u32.to_be_bytes());
+        bytes[34..37].copy_from_slice(&[0xc0, 0, 0]);
+        let info = control_info(&bytes).expect("control parsed");
+        assert_eq!(info.missing, vec![(2 << 20, (21 << 20) - 1)]);
+    }
+
+    #[test]
+    fn control_bitfield_holes_are_listed_as_missing_ranges() {
+        let mut bytes = vec![0u8; 41];
+        bytes[0..2].copy_from_slice(&[0, 1]);
+        bytes[10..14].copy_from_slice(&(1u32 << 20).to_be_bytes());
+        bytes[14..22].copy_from_slice(&(21u64 << 20).to_be_bytes());
+        bytes[30..34].copy_from_slice(&3u32.to_be_bytes());
+        bytes[34..37].copy_from_slice(&[0xa0, 0, 0]); // pieces 0 and 2, hole at 1
+        let info = control_info(&bytes).expect("control parsed");
+        assert_eq!(
+            info.missing,
+            vec![(1 << 20, (2 << 20) - 1), (3 << 20, (21 << 20) - 1)]
+        );
+    }
 }

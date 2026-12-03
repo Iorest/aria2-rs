@@ -7,11 +7,11 @@
 # （父任务 TELE-88 规矩：删除原版属不可回退）。
 #
 # 用法： bash rust/cutover.sh [aria2-rs 二进制路径]
-#   二进制路径默认 $ARIA2RS_BIN，其次 ./rust/app/target/release/aria2-rs
+#   二进制路径默认 $ARIA2RS_BIN，其次 ./rust/app/target/release/aria2c
 
 set -u
 
-BIN="${1:-${ARIA2RS_BIN:-./rust/app/target/release/aria2-rs}}"
+BIN="${1:-${ARIA2RS_BIN:-./rust/app/target/release/aria2c}}"
 BACKUP="$HOME/aria2c.reference.bak"   # 回退锚点：原版二进制的备份位置
 
 say()  { printf '\n== %s\n' "$*"; }
@@ -19,7 +19,7 @@ pause(){ printf '完成后按 Enter 继续（Ctrl-C 退出）：'; read -r _; }
 
 step_preflight() {
   say "第 0 步（脚本代做）· 预检"
-  [ -x "$BIN" ] || { echo "未找到可执行文件: $BIN"; echo "先跑 rust-anything app lift 产出纯 Rust 二进制，或用第一个参数指定路径。"; exit 1; }
+  [ -x "$BIN" ] || { echo "未找到可执行文件: $BIN"; echo "先跑 cargo build --release --manifest-path rust/app/Cargo.toml 产出纯 Rust 二进制（手工 lift，见 ADR-004），或用第一个参数指定路径。"; exit 1; }
   echo "-- 二进制自检："; "$BIN" --version || { echo "--version 失败，中止。"; exit 1; }
   echo "-- 回放自检（需要 rust-anything）："
   echo "   rust-anything app replay <repo> --build $BIN"
@@ -91,4 +91,4 @@ step_install
 step_smoke
 step_switch_refs
 step_retire
-say "结束。原版在任何未确认删除前都保留在 $BACKUP（第 1 步）。"
+say "结束。原版在任何未确认删除前都保留在 \"$BACKUP\"（第 1 步）。"

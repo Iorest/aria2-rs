@@ -15,6 +15,7 @@
 | ADR-001 | C++ 无单元级 bridge/record，采用 app replay + 手写契约测试 | Accepted |
 | ADR-002 | DHT（BEP-5）/ MSE 加密握手行为契约与阶段 4 领取边界 | Accepted（2026-12-02，见 rust/DECISIONS.md） |
 | ADR-003 | SFTP 纯 Rust 实现（russh + russh-sftp）与 FTPS 边界 | Accepted（2026-12-03，见 rust/DECISIONS.md） |
+| ADR-004 | 阶段 7 lift：工具拒绝手工前门，改为等价手工 lift 与零回落上报 | Accepted（2026-12-03，见 rust/DECISIONS.md） |
 
 详见 `rust/DECISIONS.md`；新 ADR 追加到该文件并回填本索引。
 
@@ -63,6 +64,8 @@
 **阶段 5 Metalink wire（2026-12-01 首录，2026-12-02 N13 与错位元素补录）**：新增独立录制根 `metalink-cases/`（36 例：手册 Metalink Download 全部 + `-V` 修复 + Throttle，自制 XML 覆盖 Metalink 3/4、多源、sha-1/sha-256/md5、metaurl、相对路径与非法 XML；多轮审查/验收补录目录穿越本地/远端、首个 entry 校验失败、自动改名、既不许覆盖也不许改名（单条与多 entry）、成功在前失败在后、服务器提前断开 EOF、跨主机截断后 Range 换源、混排失败取最后一个 errorCode、同主机不换源、全源截断 errorCode=8、全 404 errorCode=3、401 errorCode=24、缺 size、404 换源通知、CL 与 size 不符时的 Range 重试、CUID 三形状（单 URI CL≠size 重试、第二 resource 404、多 entry 404）与错位元素三形状（v4 resources 内 URL、v3 直挂 URL、v4 verification 内 hash；按原版 SAX 跳过状态忽略，无资源项按 errorCode=1 + 0 字节产物 + 39 字节控制文件处理））。原版回放 36/36，Rust 前门回放 36/36，**fallback rate = 2.8%（1/36）**；唯一回落用例 `ml-13-throttle`（`--max-download-limit` 属 EQUIVALENCE E20/E21 时序/性能面，本阶段不实现）。低于阶段 4 BT 根 15.4% 与阶段 3 合并 37.1% 基线；CI G4 已收紧到 5.0% 以捕获新增回落；CLI 185/185（42.7%）、RPC 51/51（0%）不回退。CUID 按 EQUIVALENCE N13 归一（桥接明镜 19:04Z 口径阻塞；owner 经统筹 09:05Z 定案）。
 
 **阶段 6 FTP/SFTP wire（2026-12-03，TELE-102）**：新增独立录制根 `ftp-cases/`（6 例：FTP 正向 2、SFTP 正向 2、无凭据 SFTP 与不支持的 FTPS 各 1 条错误路径），原版以 `--with-libssh2` 重建（SHA-256 `c0d1ca436041bad66b36804ee91ac432de106f9cddaf903f737afa9f1fc9259f`）。原版回放 6/6，Rust 前门回放 6/6，正向 4/4 由 Rust 应答，**fallback = 33.3%（2/6）**；CLI 根 FTP 正向 3 例（man-04/13/14）改由 Rust 应答，CLI fallback 从 42.7%（79/185）降至 41.1%（76/185），有意的 golden 漂移记在 `rust/app-cases/replay-report.md`（E2/E8）。两条回落均为错误路径（无凭据 SFTP 的 SSH 认证失败、aria2 1.37.0 不支持的 `ftps://`），见 ADR-003。
+
+**阶段 7 Lift（2026-12-03，TELE-103）**：五通道合并录制 185+51+13+36+6=291 例，Rust 前门 291/291、fallback=0（CLI 76→0、BT 2→0、Metalink 1→0、FTP 2→0、RPC 保持 0）。新增 `rust/app/src/errors.rs` 统一收口 aria2 顶层错误口径（未知 URI/选项、`-i` 缺文件、`-Z -P` 空展开、HTTP 404、FTP 530、SFTP 认证失败、FTPS 不支持）；magnet 超时与 bencode 错误在 `units/bt.rs` 内应答；Metalink 带宽上限由 `metalink.rs` 限速。按 ADR-004 手工 lift：删除 `original.rs` 与所有 `original::` 调用，release 二进制 291/291、fallback=0；录制外 invocation 由 `errors::unsupported()` 显式拒绝。`bt-peer`/`bt-dht`/`bt-mse`/`disk` 仍 open，不宣称录制外等价。
 
 ## 4. Claim 规则
 

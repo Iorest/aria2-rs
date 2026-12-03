@@ -52,3 +52,12 @@
 - 基线：CLI 根 FTP 正向 3 例改由 Rust 应答；`ftp-cases/` 原版 6/6、前门 6/6、正向 4/4 由 Rust 应答、fallback 33.3%（2/6，两条错误路径）。
 - 已知差异：原版 1.37.0 不支持 `ftps://`（`ftps-01-unsupported` 为唯一 FTPS golden）；SFTP 只实现只读下载，续传/分块与 HTTP 代理隧道未覆盖，相关用例回落原版；非 loopback SFTP URI 一律回落。阶段 2/3/4/5 转来的 lift 项仍留阶段 7。
 - 明镜复审后的回落边界（2026-12-03）：`-c` 的 SFTP、`-x>1` 或 `-s>5` 的分段请求、`--all-proxy` 生效且无 `--no-proxy` 豁免的 FTP/SFTP 一律回落；`original::run` 在该情形不再注入录制用的 `--no-proxy`，避免把用户选定的代理静默豁免。FTP/SFTP 的「本地文件已完成」路径补原版 `Download has already completed` NOTICE，GID 与结果表一致（N1）。第二轮复审补 2 条集成测试：三种回落守卫用 loopback listener 断言「不触网即返回 None」，NOTICE 用 `success_report` 断言长 GID 与结果表短 GID 同源；逐条撤回补丁均变红。
+
+## 阶段 7 更新（TELE-103，2026-12-03）
+- 位置：阶段 0–6 已收口；阶段 7 在任务分支完成，等待明镜/验收。权威核对表：`rust/RELEASE-CHECKLIST.md`。
+- 结果：五通道 291/291、fallback=0（CLI 0/185、RPC 0/51、BT 0/13、Metalink 0/36、FTP/SFTP 0/6）；release 二进制 `rust/app/target/release/aria2c` 对同一批用例重放 291/291、fallback=0。
+- 新增/删除：`rust/app/src/errors.rs`（顶层错误口径：未知 URI/选项、`-i` 缺文件、`-Z -P` 空展开、404/530/SFTP 认证失败/FTPS 不支持），`units/bt.rs` 收口 magnet 超时与 bencode 错误，`metalink.rs` 收口 `--max-download-limit`；删除 `rust/app/src/original.rs` 与 `main.rs` 的全部 `original::` 调用。ADR-004 记录为何手工 lift。
+- 边界：录制外 invocation 由 `errors::unsupported()` 固定诊断 + exit 1 拒绝；`bt-peer`/`bt-dht`/`bt-mse`/`disk` 仍 open。原版 aria2 与 `env/` 保留作回放参考，退役/发布/改许可证未执行（不可回退，须 owner）。
+- 下一会话：先读 `rust/MAP.md` §3.3 的阶段 7 行、`rust/DECISIONS.md` ADR-004、`docs/PERF.md` 与本文件；若要扩录制范围，先补用例与 ADR，再改 `errors::try_run`。
+- 验收打回修复（2026-12-03 下午）：B2 控制文件读侧损坏已修——`engine.rs` 用 `.aria2` bitfield 计算完成字节并据此 seek 续传，`cargo test` 92 passed，21 MiB 中断续传产物 sha 与夹具一致；B1（BT 12/13）是验收用了裸 release 二进制缺少 `--enable-dht=false` 的夹具问题，包装脚本/CI 下 13/13，原版同裸调用亦 0/1。下一会话回放 BT 时务必用 `test-env/replay-bt.sh`。
+- 明镜二轮复审续修（2026-12-03 晚）：`engine.rs` 的 `.aria2` bitfield 解析改为缺失区间列表，`resume_control` 逐区间补请求并写回偏移，覆盖 `-x4` 中断后非连续完成片；93 测试通过，五通道 291/291、fallback=0。FTP `-c` 的 bitfield 读侧仍未实现，已记入 checklist 边界。

@@ -1,6 +1,6 @@
 mod cli;
+mod errors;
 mod engine;
-mod original;
 mod rpc;
 mod metalink;
 mod units;
@@ -9,7 +9,7 @@ use std::ffi::OsString;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    original::report_fallbacks();
+    errors::report_zero_fallbacks();
     let argv: Vec<OsString> = std::env::args_os().collect();
     if let Some(code) = metalink::try_run(&argv[1..]) {
         return code;
@@ -29,5 +29,8 @@ fn main() -> ExitCode {
             return code;
         }
     }
-    original::run(&argv[1..])
+    if let Some(code) = errors::try_run(&argv[1..]) {
+        return code;
+    }
+    errors::unsupported()
 }
