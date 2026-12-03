@@ -1,0 +1,6 @@
+{"name":"ftp-01-single","args":["--ftp-user=aria2test","--ftp-passwd=zzz123","ftp://127.0.0.1:1821/1mib.bin"]}
+{"name":"ftp-02-subdir","args":["--ftp-user=aria2test","--ftp-passwd=zzz123","ftp://127.0.0.1:1821/secret/1kib.bin"]}
+{"name":"sftp-01-single","args":["--ftp-user=aria2test","--ftp-passwd=zzz123","sftp://127.0.0.1:1823/1kib.bin"]}
+{"name":"sftp-02-subdir","args":["--ftp-user=aria2test","--ftp-passwd=zzz123","sftp://127.0.0.1:1823/secret/1kib.bin"]}
+{"name":"sftp-03-no-creds","args":["sftp://127.0.0.1:1823/1kib.bin"]}
+{"name":"ftps-01-unsupported","args":["--ftp-user=aria2test","--ftp-passwd=zzz123","ftps://127.0.0.1:1822/1kib.bin"]}
