@@ -33,9 +33,9 @@
 | # | 口径 | 判定 | 理由 | 主源 | 测试归属 |
 |---|---|---|---|---|---|
 | E1 | 退出码 0–32 | 完全一致 | 一等接口，文档化且确定性（按「最后遇到的错误」返回） | MAN「EXIT STATUS」；`src/error_code.h` `error_code::Value` | EQ-E1：每个错误类 fixture 各断言一个码 |
-| E2 | stdout 终态汇总（`Download Results:` 表 + `Status Legend:`） | 归一化后一致（N1–N4、N8） | 表格结构、状态串（`OK`/`ERR`/`INPR`/`RM`，4 字符宽）、分隔线格式确定性；avg speed 与 gid 列随时序/GID 随机变化 | `src/RequestGroupMan.cc` `showDownloadResults`（表头 `gid|stat|avg speed|path/URI`，path 列 55 字符截断）；`src/RequestGroupMan.cc` `getStatusStr` | EQ-E2 golden |
+| E2 | stdout 终态汇总（`Download Results:` 表 + `Status Legend:`） | 归一化后一致（N1–N4、N8、N9） | 表格结构、状态串（`OK`/`ERR`/`INPR`/`RM`，4 字符宽）、分隔线格式确定性；avg speed 与 gid 列随时序/GID 随机变化；并发 `-jN` 用例的结果行按 N9 的 `unordered` 例外比较 | `src/RequestGroupMan.cc` `showDownloadResults`（表头 `gid|stat|avg speed|path/URI`，path 列 55 字符截断）；`src/RequestGroupMan.cc` `getStatusStr` | EQ-E2 golden（含 `ml-14` 无序例外） |
 | E3 | stdout 进度读出（console readout） | 归一化后一致（N1–N5、N8、N9） | 格式确定性（单任务 `[#gid done/total(%) CN:n …]`，多任务 compact 形式、`[FileAlloc:#gid …]`/`[Checksum:#gid …]` 段），数值与节拍随时序变化；非 TTY 下每秒一行 | `src/ConsoleStatCalc.cc` `printProgress`/`printProgressCompact`/`calculateStat`（gid 缩写=前 6 hex，`src/GroupId.cc` `toAbbrevHex`） | EQ-E3 golden（非 TTY 运行） |
-| E4 | stdout 通知/日志行（console logger，NOTICE 及以上） | 归一化后一致（N1、N2、N8、N9、N13） | 消息文本确定性（如 `Download complete: %s`）；与读出行的交错随时序变化 → 按 N9 先剥读出行再比序；CUID 为进程内标识 → 按 N13 归一 | `src/Logger.cc`（console sink → stdout）；`src/message.h`（消息文案） | EQ-E4 golden |
+| E4 | stdout 通知/日志行（console logger，NOTICE 及以上） | 归一化后一致（N1、N2、N8、N9、N13） | 消息文本确定性（如 `Download complete: %s`）；与读出行的交错随时序变化 → 按 N9 先剥读出行再比序；并发 `-jN` 用例的完成通知行序按 N9 的 `unordered` 例外比较（消息文本与行集合仍逐字断言）；CUID 为进程内标识 → 按 N13 归一 | `src/Logger.cc`（console sink → stdout）；`src/message.h`（消息文案） | EQ-E4 golden（含 `ml-14` 无序例外） |
 | E5 | stderr（用法/参数错误/致命异常） | 归一化后一致（N2） | 用法文本与错误消息确定性；路径与程序名归一化 | `src/option_processing.cc`（`global::cerr()` 输出） | EQ-E5 golden |
 | E6 | `--stderr=true` 行为 | 完全一致 | 开关语义固定：console 输出整体改写 stderr | `src/console.cc` `redirectStdoutToStderr`；`src/option_processing.cc`；MAN `--stderr` | EQ-E6 |
 | E7 | `--version` | 不比较 | 版本号与编译特性列表属于实现自身身份（aria2-rs 报自己的版本），不属下载行为契约；协议能力由功能测试覆盖 | `aria2c --version` 输出 | 仅断言 exit 0 |
@@ -90,7 +90,7 @@ E9 在 RPC 的落点（TELE-117 黑盒差分）：`addUri` 的 `out` 非空白�
 | N6 | JSON：解析后做结构比较（键序无关），字符串值按 N1/N2/N5 归一，数值按 E15 分级。 |
 | N7 | 控制文件：解析二进制后逐字段比对；in-flight piece 条目按 index 排序后作为集合比较（条目内 bitfield 必须逐字节相等）；BT `uploadLength` 只断言 ≥ fixture 起始值。原始字节流不做整体比较。 |
 | N8 | 终端效应：测试一律以管道运行（非 TTY）→ 双方无 `\r` 刷新、无 ANSI 颜色；比较前剥除 `\r` 与 ANSI 转义（防御）。固定 `--enable-color=false` 环境不预设。 |
-| N9 | 行序：按 E3 规则识别并移除进度读出行后，通知/日志行保持相对顺序比较。 |
+| N9 | 行序：按 E3 规则识别并移除进度读出行后，通知/日志行保持相对顺序比较；**例外**：并发 `-jN` 用例在录制根显式标 `unordered` 的输出（当前仅 `ml-14-two-metalinks-j2` 的 `stdout`）按行多重集无序比较——完成通知块与 Download Results 行的相对次序不固定，但消息文本、行数与退出码仍逐字断言；该例外改变 E2/E4 的比对口径，按 §7 由 owner 在合并闸门确认后生效。 |
 | N10 | 行尾空白剥除；不折叠空行（空行是格式的一部分）。 |
 | N11 | 源码位置：aria2 错误行里的 `[File.cc:<line>]` 行号随构建平台不同（实测 macOS/Ubuntu 相差 1–3）→ `<SRCLINE>`；文件名、错误码、URI、消息正文不归一。 |
 | N12 | getopt 用法错误：argv[0] 的绝对路径/程序名差异，以及未知选项的开引号（` vs '）→ `<ARGV0>`；选项名、闭引号、退出码逐字比对。 |
@@ -98,6 +98,8 @@ E9 在 RPC 的落点（TELE-117 黑盒差分）：`addUri` 的 `out` 非空白�
 N11/N12 的依据：owner 2026-11-27T15:00:10Z 授权统筹「自主推进」，统筹 15:36:56Z 在 TELE-97 内裁决 argv0 引号归一化，随后沿用同一机制处理 N11 与 N4 的日期差异；属于 E5（stderr）在 §2 的「归一化后一致」。若 owner 后续要求逐条确认 N11/date，按 §7 契约变更流程补确认，不静默扩大口径。对应实现只在比对两侧替换，不修改实现代码或闸门。`speed`/`timestamps` 分别归入 N3/N4。
 
 N13 的依据：明镜 2026-12-01T19:04:24Z 在 TELE-101 报出 CUID 三种形状与 aria2 RequestGroup 分配规则无法用固定计数复刻；owner 2026-12-02 授权统筹定案，统筹 2026-12-02T09:05:52Z 在 TELE-101 采用成本最低的 (a) 方案（纳入归一化，与 N1 的 GID 同类），并要求按 §7 回填本契约、补录三种形状、重录 golden 后交复审。owner 保留 PR 最终确认权。
+
+N9 的 `unordered` 例外依据：TELE-138 的失败 run 47102688730 显示 `-j2` 双 metalink 原版回放的通知块与结果表行序偶发交错，产物字节一致；该例外只作用于录制根显式标记的输出，比对器按行多重集配对（行数不等、内容变化仍判失败），不放宽到其他用例或输出。按 §7 以本 PR 提交 owner 在合并闸门确认；未确认前不得扩大范围。
 
 ## 5. 反作弊与实现纪律（PR 硬门）
 
