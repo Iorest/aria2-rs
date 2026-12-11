@@ -1,0 +1,23 @@
+name: pr-base
+on:
+  pull_request:
+    types: [opened, reopened, edited, synchronize]
+permissions:
+  contents: read
+jobs:
+  pr-base:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 校验 PR 的 base 必须是 main
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          if [ "${BASE_REF}" = "main" ]; then
+            echo "PR base = main：通过。"
+            exit 0
+          fi
+          echo "::error::本 PR 的 base 是「${BASE_REF}」，不是 main，禁止合并。"
+          echo "堆叠交付先实现于 topic 分支，最终以 main 为 base 开闸。"
+          echo "请把本 PR 的 base 改回 main 后再合并。"
+          echo "先例：TELE-115/PR #7、TELE-100/PR #10–#12 曾以 topic 分支为 base 合并，导致交付物从未落到 main。"
+          exit 1
